@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ExpenseProvider } from '../context/ExpenseContext';
 import Dashboard from './Dashboard';
 
@@ -35,6 +35,13 @@ const discoveryExpenses = [
   }
 ];
 
+const stubObjectUrlApi = () => {
+  const createObjectUrl = vi.fn<[Blob | MediaSource], string>(() => 'blob:expense-export');
+  const revokeObjectUrl = vi.fn<[string], void>();
+  vi.stubGlobal('URL', { createObjectURL: createObjectUrl, revokeObjectURL: revokeObjectUrl });
+  return { createObjectUrl, revokeObjectUrl };
+};
+
 const renderDashboard = async (
   updateResponse?: Response | Promise<Response>,
   expenses = [expense]
@@ -63,9 +70,14 @@ const renderDashboard = async (
   if (expenses.length > 0) {
     await waitFor(() => expect(screen.getByText(expenses[0].notes)).toBeInTheDocument());
   } else {
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('No expenses yet.'));
+    await waitFor(() => expect(screen.getByText('No expenses yet. Add your first expense!')).toBeInTheDocument());
   }
 };
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const getDisplayedNotes = () => Array.from(
   screen.getByRole('table').querySelectorAll('tbody tr')
@@ -314,7 +326,7 @@ describe('Dashboard expense discovery', () => {
 
   it('distinguishes no expenses from a filter with no matches', async () => {
     await renderDashboard(undefined, []);
-    expect(screen.getByRole('status')).toHaveTextContent('No expenses yet. Add your first expense!');
+    expect(screen.getByText('No expenses yet. Add your first expense!')).toBeInTheDocument();
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
 
     cleanup();
@@ -379,5 +391,84 @@ describe('Dashboard expense discovery', () => {
     expect(screen.getByRole('status')).toHaveTextContent('No expenses match your search or filters.');
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(screen.getByText('Lunch')).toBeInTheDocument();
+  });
+
+  it('exports all expenses regardless of active filters in date-descending order', async () => {
+    const { createObjectUrl } = stubObjectUrlApi();
+    createObjectUrl.mockReturnValue('blob:all-export');
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const append = vi.spyOn(document.body, 'appendChild');
+    await renderDashboard(undefined, discoveryExpenses);
+    fireEvent.change(screen.getByLabelText('Search notes'), { target: { value: 'coffee' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export all expenses' }));
+
+    const link = append.mock.calls.map(([element]) => element)
+      .find((element): element is HTMLAnchorElement => element instanceof HTMLAnchorElement);
+    expect(link?.download).toMatch(/^expenses-all-\d{4}-\d{2}-\d{2}\.csv$/);
+    expect(createObjectUrl).toHaveBeenCalledWith(expect.any(Blob));
+    expect(click).toHaveBeenCalledOnce();
+
+    const blob = createObjectUrl.mock.calls[0][0] as Blob;
+    await expect(blob.text()).resolves.toContain(
+      '2024-09-14,Food,125,Lunch\r\n2024-09-14,Food,200,Groceries\r\n2024-09-12,Travel,50,Coffee'
+    );
+    expect(screen.getByText('All expenses exported successfully.')).toBeInTheDocument();
+  });
+
+  it('exports exactly the filtered visible expenses in displayed order', async () => {
+    const { createObjectUrl } = stubObjectUrlApi();
+    createObjectUrl.mockReturnValue('blob:filtered-export');
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const append = vi.spyOn(document.body, 'appendChild');
+    await renderDashboard(undefined, discoveryExpenses);
+    setSelectValue('Sort by', 'amount');
+    setSelectValue('Sort direction', 'desc');
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Food' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export filtered expenses' }));
+
+    const link = append.mock.calls.map(([element]) => element)
+      .find((element): element is HTMLAnchorElement => element instanceof HTMLAnchorElement);
+    expect(link?.download).toMatch(/^expenses-filtered-\d{4}-\d{2}-\d{2}\.csv$/);
+    expect(click).toHaveBeenCalledOnce();
+    const blob = createObjectUrl.mock.calls[0][0] as Blob;
+    await expect(blob.text()).resolves.toContain(
+      '2024-09-14,Food,200,Groceries\r\n2024-09-14,Food,125,Lunch'
+    );
+    await expect(blob.text()).resolves.not.toContain('Coffee');
+    expect(screen.getByText('Filtered expenses exported successfully.')).toBeInTheDocument();
+  });
+
+  it('disables export for an empty collection and reports that no expenses are available', async () => {
+    await renderDashboard(undefined, []);
+
+    expect(screen.getByRole('button', { name: 'Export all expenses' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Export filtered expenses' })).toBeDisabled();
+    expect(screen.getByText('No expenses are available to export yet.')).toBeInTheDocument();
+  });
+
+  it('disables filtered export when active filters return no matches', async () => {
+    const { createObjectUrl } = stubObjectUrlApi();
+    await renderDashboard(undefined, discoveryExpenses);
+    fireEvent.change(screen.getByLabelText('Search notes'), { target: { value: 'no match' } });
+
+    expect(screen.getByRole('button', { name: 'Export filtered expenses' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Export all expenses' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Export all expenses' }));
+    expect(createObjectUrl).toHaveBeenCalledOnce();
+    expect(screen.getByText('All expenses exported successfully.')).toBeInTheDocument();
+  });
+
+  it('reports a download failure without announcing success', async () => {
+    const { createObjectUrl } = stubObjectUrlApi();
+    createObjectUrl.mockImplementation(() => {
+      throw new Error('Download unavailable');
+    });
+    await renderDashboard();
+    fireEvent.click(screen.getByRole('button', { name: 'Export all expenses' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not export expenses. Please try again.');
+    expect(screen.queryByText('All expenses exported successfully.')).not.toBeInTheDocument();
   });
 });

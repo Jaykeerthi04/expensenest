@@ -9,6 +9,7 @@ import ExpenseForm from '../components/ExpenseForm';
 import ExpenseList from '../components/ExpenseList';
 import BudgetTracker from '../components/BudgetTracker';
 import PeriodSelector from '../components/PeriodSelector';
+import { downloadCsv, getExpensesCsvFilename, serializeExpensesToCsv } from '../utils/csv';
 
 const Dashboard: React.FC = () => {
   const { expenses, totalExpenses, budgets } = useExpenses();
@@ -19,6 +20,7 @@ const Dashboard: React.FC = () => {
   const [endDate, setEndDate] = useState('');
   const [sortField, setSortField] = useState<'date' | 'amount' | 'notes'>('date');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
+  const [exportFeedback, setExportFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [expenseToEdit, setExpenseToEdit] = useState<Expense | null>(null);
   const [isEditSubmitting, setIsEditSubmitting] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -158,6 +160,37 @@ const Dashboard: React.FC = () => {
     setSelectedCategory('');
     setStartDate('');
     setEndDate('');
+  };
+
+  const exportExpenses = (scope: 'all' | 'filtered') => {
+    const expensesToExport = scope === 'all'
+      ? [...expenses].sort((a, b) => b.date.slice(0, 10).localeCompare(a.date.slice(0, 10)))
+      : visibleExpenses;
+
+    if (expensesToExport.length === 0) {
+      setExportFeedback({
+        type: 'error',
+        message: scope === 'all' ? 'There are no expenses to export.' : 'There are no matching expenses to export.'
+      });
+      return;
+    }
+
+    try {
+      downloadCsv(
+        serializeExpensesToCsv(expensesToExport),
+        getExpensesCsvFilename(scope)
+      );
+      setExportFeedback({
+        type: 'success',
+        message: `${scope === 'all' ? 'All' : 'Filtered'} expenses exported successfully.`
+      });
+    } catch (error) {
+      console.error('Expense CSV export failed:', error);
+      setExportFeedback({
+        type: 'error',
+        message: 'Could not export expenses. Please try again.'
+      });
+    }
   };
 
   // Calculate category totals for the chart
@@ -409,16 +442,48 @@ const Dashboard: React.FC = () => {
                     Start date must be on or before end date.
                   </p>
                 )}
-                <div className="mb-4 flex justify-end">
+                <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <button
                     type="button"
                     onClick={clearFilters}
                     disabled={!hasActiveFilters}
-                    className="rounded-lg px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:text-gray-400 disabled:hover:bg-transparent"
+                    className="self-start rounded-lg px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:text-gray-400 disabled:hover:bg-transparent"
                   >
                     Clear filters
                   </button>
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <button
+                      type="button"
+                      onClick={() => exportExpenses('all')}
+                      disabled={expenses.length === 0}
+                      className="rounded-lg border border-blue-600 px-4 py-2 text-sm font-medium text-blue-700 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:border-gray-300 disabled:text-gray-400"
+                    >
+                      Export all expenses
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => exportExpenses('filtered')}
+                      disabled={visibleExpenses.length === 0}
+                      className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:bg-gray-300"
+                    >
+                      Export filtered expenses
+                    </button>
+                  </div>
                 </div>
+                {expenses.length === 0 && (
+                  <p className="mb-4 text-sm text-gray-500" role="status">
+                    No expenses are available to export yet.
+                  </p>
+                )}
+                {exportFeedback && (
+                  <p
+                    className={`mb-4 text-sm ${exportFeedback.type === 'success' ? 'text-green-700' : 'text-red-700'}`}
+                    role={exportFeedback.type === 'error' ? 'alert' : 'status'}
+                    aria-live="polite"
+                  >
+                    {exportFeedback.message}
+                  </p>
+                )}
                 <ExpenseList
                   expenses={visibleExpenses}
                   hasExpenses={expenses.length > 0}
