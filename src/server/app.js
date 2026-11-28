@@ -90,7 +90,7 @@ app.post('/api/auth/register', validate(registerSchema), async (req, res) => {
       return res.status(400).json({ message: 'User already exists' });
     }
 
-    console.error('Registration error:', error);
+    console.error('Registration failed');
     res.status(500).json({ message: 'Server error' });
   }
 });
@@ -121,7 +121,7 @@ app.post('/api/auth/login', validate(loginSchema), async (req, res) => {
 
     res.json({ token, user: { id: user._id, username: user.username, email: user.email } });
   } catch (error) {
-    console.error('Login error:', error);
+    console.error('Login failed');
     res.status(500).json({ message: 'Server error' });
   }
 });

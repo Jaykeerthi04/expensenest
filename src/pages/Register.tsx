@@ -38,9 +38,7 @@ const Register: React.FC = () => {
         },
         body: JSON.stringify({ username, email, password }),
       });
-
       const data = await response.json();
-      console.log('Registration response:', data);
 
       if (!response.ok) {
         throw new Error(data.message || 'Registration failed');
@@ -55,7 +53,7 @@ const Register: React.FC = () => {
       // Redirect to dashboard
       navigate('/dashboard');
     } catch (err) {
-      console.error('Registration error:', err);
+      console.error('Registration failed');
       setError(err instanceof Error ? err.message : 'Registration failed');
     } finally {
       setIsLoading(false);

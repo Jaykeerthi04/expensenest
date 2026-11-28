@@ -1,9 +1,12 @@
 import { config } from 'dotenv';
 import mongoose from 'mongoose';
+import { JwtSecretConfigurationError, validateJwtSecret } from './env.js';
 
 config();
 
 const startServer = async () => {
+  validateJwtSecret(process.env.JWT_SECRET, process.env.NODE_ENV);
+
   const { createApp } = await import('./app.js');
   const mongoUri = process.env.MONGODB_URI;
   if (!mongoUri) {
@@ -32,7 +35,11 @@ const startServer = async () => {
   });
 };
 
-startServer().catch(() => {
-  console.error('Failed to start server. Verify database configuration and availability.');
+startServer().catch(error => {
+  if (error instanceof JwtSecretConfigurationError) {
+    console.error(error.message);
+  } else {
+    console.error('Failed to start server. Verify database configuration and availability.');
+  }
   process.exitCode = 1;
 });

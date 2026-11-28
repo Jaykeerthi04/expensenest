@@ -23,7 +23,6 @@ const Login: React.FC = () => {
     setIsLoading(true);
 
     try {
-      console.log('Attempting login with:', { email });
       const response = await fetch(`${config.API_URL}/api/auth/login`, {
         method: 'POST',
         headers: {
@@ -31,13 +30,11 @@ const Login: React.FC = () => {
           'Accept': 'application/json'
         },
         body: JSON.stringify({ email, password }),
-      }).catch(error => {
-        console.error('Network error during login:', error);
+      }).catch(() => {
         throw new Error('Network error - Failed to connect to server');
       });
 
       const data = await response.json();
-      console.log('Login response:', data);
 
       if (!response.ok) {
         setIsAuthenticated(false);
@@ -64,10 +61,8 @@ const Login: React.FC = () => {
 
       // Then call login which will handle navigation
       login(data.token);
-      console.log('Login successful, navigating to dashboard');
       
     } catch (err) {
-      console.error('Login error:', err);
       if (err instanceof Error) {
         if (err.message.includes('Network error')) {
           setError('Unable to connect to server. Please check if the server is running.');

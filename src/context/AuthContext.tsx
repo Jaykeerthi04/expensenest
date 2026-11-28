@@ -51,8 +51,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       setIsAuthenticated(true);
       return true;
-    } catch (error) {
-      console.error('Auth check error:', error);
+    } catch {
+      console.error('Authentication state check failed');
       setIsAuthenticated(false);
       return false;
     }
