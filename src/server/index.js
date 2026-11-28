@@ -1,6 +1,11 @@
 import { config } from 'dotenv';
 import mongoose from 'mongoose';
-import { JwtSecretConfigurationError, validateJwtSecret } from './env.js';
+import {
+  JwtSecretConfigurationError,
+  ProxyTrustConfigurationError,
+  parseTrustedProxyAddresses,
+  validateJwtSecret
+} from './env.js';
 
 config();
 
@@ -24,10 +29,11 @@ const startServer = async () => {
     throw new Error('FRONTEND_URL must be a specific frontend origin; wildcard CORS is not allowed');
   }
 
+  const trustedProxyAddresses = parseTrustedProxyAddresses(process.env.TRUST_PROXY, process.env.NODE_ENV);
+  const app = createApp(frontendOrigin, trustedProxyAddresses);
   const databaseName = process.env.MONGODB_DB_NAME || 'expensenest';
   const connection = await mongoose.connect(mongoUri, { dbName: databaseName });
   const port = process.env.PORT || 5000;
-  const app = createApp(frontendOrigin);
 
   console.log(`MongoDB Connected: ${connection.connection.host}`);
   app.listen(port, () => {
@@ -37,6 +43,8 @@ const startServer = async () => {
 
 startServer().catch(error => {
   if (error instanceof JwtSecretConfigurationError) {
+    console.error(error.message);
+  } else if (error instanceof ProxyTrustConfigurationError) {
     console.error(error.message);
   } else {
     console.error('Failed to start server. Verify database configuration and availability.');

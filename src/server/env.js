@@ -1,7 +1,16 @@
+import { isIP } from 'node:net';
+
 class JwtSecretConfigurationError extends Error {
   constructor(message) {
     super(message);
     this.name = 'JwtSecretConfigurationError';
+  }
+}
+
+class ProxyTrustConfigurationError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'ProxyTrustConfigurationError';
   }
 }
 
@@ -15,4 +24,46 @@ const validateJwtSecret = (jwtSecret, nodeEnv) => {
   }
 };
 
-export { JwtSecretConfigurationError, validateJwtSecret };
+const parseTrustedProxyAddresses = (value, nodeEnv) => {
+  const configuredAddresses = typeof value === 'string' ? value.trim() : '';
+
+  if (!configuredAddresses) {
+    if (nodeEnv === 'production') {
+      throw new ProxyTrustConfigurationError(
+        'TRUST_PROXY must list trusted proxy IP addresses or CIDR ranges in production.'
+      );
+    }
+    return [];
+  }
+
+  const addresses = configuredAddresses.split(',').map(address => address.trim());
+  const hasInvalidAddress = addresses.some(address => {
+    if (!address || address === '*' || address.toLowerCase() === 'true') return true;
+
+    const [ipAddress, prefix, ...extra] = address.split('/');
+    const ipVersion = isIP(ipAddress);
+    if (!ipVersion || extra.length > 0) return true;
+    if (prefix === undefined) return false;
+    if (!/^\d+$/.test(prefix)) return true;
+
+    const prefixLength = Number(prefix);
+    const minimumPrefixLength = ipVersion === 4 ? 24 : 64;
+    const maximumPrefixLength = ipVersion === 4 ? 32 : 128;
+    return prefixLength < minimumPrefixLength || prefixLength > maximumPrefixLength;
+  });
+
+  if (hasInvalidAddress) {
+    throw new ProxyTrustConfigurationError(
+      'TRUST_PROXY must contain only explicit IP addresses or valid CIDR ranges.'
+    );
+  }
+
+  return addresses;
+};
+
+export {
+  JwtSecretConfigurationError,
+  ProxyTrustConfigurationError,
+  validateJwtSecret,
+  parseTrustedProxyAddresses
+};

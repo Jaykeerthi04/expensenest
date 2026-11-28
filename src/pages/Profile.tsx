@@ -5,6 +5,7 @@ import Card, { CardContent } from '../components/ui/Card';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
 import config from '../config';
+import { expireSession } from '../utils/session';
 
 interface UserProfile {
   username: string;
@@ -61,6 +62,11 @@ const Profile: React.FC = () => {
             'Authorization': `Bearer ${token}`
           }
         });
+
+        if (response.status === 401) {
+          expireSession();
+          throw new Error('Your session has expired. Please sign in again.');
+        }
 
         if (!response.ok) {
           throw new Error('Failed to fetch profile');
@@ -124,6 +130,11 @@ const Profile: React.FC = () => {
           profilePic
         })
       });
+
+      if (response.status === 401) {
+        expireSession();
+        throw new Error('Your session has expired. Please sign in again.');
+      }
 
       if (!response.ok) {
         throw new Error('Failed to update profile');

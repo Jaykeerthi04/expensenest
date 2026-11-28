@@ -260,6 +260,7 @@ describe('AuthContext', () => {
     });
 
     expect(localStorage.getItem('token')).toBeNull();
+    expect(localStorage.getItem('user')).toBeNull();
   });
 
   it('should handle network error on login', async () => {

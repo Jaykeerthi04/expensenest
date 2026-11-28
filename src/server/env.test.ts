@@ -46,3 +46,50 @@ describe('JWT environment validation', () => {
     );
   });
 });
+
+describe('trusted proxy configuration', () => {
+  it('requires explicit proxy addresses in production', async () => {
+    const { parseTrustedProxyAddresses } = await import(envModulePath);
+
+    expect(() => parseTrustedProxyAddresses(undefined, 'production')).toThrow(
+      'TRUST_PROXY must list trusted proxy IP addresses or CIDR ranges in production.'
+    );
+  });
+
+  it('keeps proxy trust disabled by default outside production', async () => {
+    const { parseTrustedProxyAddresses } = await import(envModulePath);
+
+    expect(parseTrustedProxyAddresses(undefined, 'development')).toEqual([]);
+  });
+
+  it('accepts individual IP addresses and narrowly scoped CIDR ranges', async () => {
+    const { parseTrustedProxyAddresses } = await import(envModulePath);
+
+    expect(parseTrustedProxyAddresses('10.0.0.1, 10.0.1.0/24, 2001:db8::1, 2001:db8:1::/64', 'production'))
+      .toEqual(['10.0.0.1', '10.0.1.0/24', '2001:db8::1', '2001:db8:1::/64']);
+  });
+
+  it.each([
+    '*',
+    'true',
+    'loopback',
+    '0.0.0.0/0',
+    '10.0.0.0/1',
+    '10.0.0.0/23',
+    '::/0',
+    '2001:db8::/1',
+    '2001:db8::/63',
+    '10.0.0.0/33',
+    '2001:db8::/129',
+    'invalid'
+  ])(
+    'rejects unsafe or invalid proxy configuration %s',
+    async value => {
+      const { parseTrustedProxyAddresses } = await import(envModulePath);
+
+      expect(() => parseTrustedProxyAddresses(value, 'production')).toThrow(
+        'TRUST_PROXY must contain only explicit IP addresses or valid CIDR ranges.'
+      );
+    }
+  );
+});

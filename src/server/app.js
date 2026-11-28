@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import cors from 'cors';
+import { rateLimit } from 'express-rate-limit';
 import { validate } from './validation/middleware.js';
 import { registerSchema, loginSchema, expenseSchema, profileUpdateSchema } from './validation/schemas.js';
 import Expense from './models/Expense.js';
@@ -18,14 +19,27 @@ const userSchema = new mongoose.Schema({
 
 const User = mongoose.model('User', userSchema);
 
-const createApp = (frontendOrigin = 'http://localhost:5173') => {
+const createApp = (frontendOrigin = 'http://localhost:5173', trustedProxyAddresses = []) => {
   const app = express();
 
+  app.set('trust proxy', trustedProxyAddresses);
   app.use(express.json());
   app.use(cors({
     origin: (origin, callback) => callback(null, origin === frontendOrigin),
     credentials: true
   }));
+
+  const createAuthRateLimiter = (limit, windowMs) => rateLimit({
+    windowMs,
+    limit,
+    standardHeaders: true,
+    legacyHeaders: false,
+    handler: (_req, res) => {
+      res.status(429).json({ message: 'Too many authentication attempts. Please try again later.' });
+    }
+  });
+  const loginRateLimiter = createAuthRateLimiter(10, 15 * 60 * 1000);
+  const registrationRateLimiter = createAuthRateLimiter(5, 60 * 60 * 1000);
 
 // Auth Middleware
 const auth = async (req, res, next) => {
@@ -55,7 +69,7 @@ app.get('/api/test', (req, res) => {
 });
 
 // Register Route
-app.post('/api/auth/register', validate(registerSchema), async (req, res) => {
+app.post('/api/auth/register', registrationRateLimiter, validate(registerSchema), async (req, res) => {
   try {
     const { username, email, password } = req.body;
 
@@ -96,7 +110,7 @@ app.post('/api/auth/register', validate(registerSchema), async (req, res) => {
 });
 
 // Login Route
-app.post('/api/auth/login', validate(loginSchema), async (req, res) => {
+app.post('/api/auth/login', loginRateLimiter, validate(loginSchema), async (req, res) => {
   try {
     const { email, password } = req.body;
     

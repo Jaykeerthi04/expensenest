@@ -126,9 +126,12 @@ vercel
    - `MONGODB_URI` (required): The MongoDB connection string for the deployed application
    - `JWT_SECRET` (required): A securely generated secret; never commit or share its value
    - `FRONTEND_URL` (required): The deployed frontend origin, without a path. CORS allows this configured origin only; wildcard origins are not supported.
+   - `TRUST_PROXY` (required in production): Comma-separated IP addresses or CIDR ranges for the reverse proxies that connect directly to the service. Obtain and verify these from the hosting/network configuration. Do not use `true`, `*`, or broad catch-all ranges. Configure the proxy to overwrite or sanitize `X-Forwarded-For`; requests from untrusted peers are not trusted for client IP identification. Local development leaves this unset.
    - `MONGODB_DB_NAME` (optional): The database name; defaults to `expensenest`
 
    Render supplies `PORT` to the service automatically. The server retains its local-development port fallback when `PORT` is not set.
+
+   If the hosting platform does not provide stable, verifiable proxy source addresses, do not broaden `TRUST_PROXY` to compensate. Use a deployment/network configuration with explicit trusted proxy ranges or enforce equivalent rate limits at the platform edge.
 
 ## Contributing
 

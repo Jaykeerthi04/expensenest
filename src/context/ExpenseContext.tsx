@@ -3,6 +3,7 @@ import { Expense, NewExpense, Category, Budget, Period } from '../types';
 import { CATEGORY_COLORS, DEFAULT_BUDGETS } from '../constants';
 import Toast from '../components/ui/Toast';
 import config from '../config';
+import { expireSession, SESSION_AUTHENTICATED_EVENT } from '../utils/session';
 
 interface ExpenseContextType {
   expenses: Expense[];
@@ -153,10 +154,9 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
 
         if (!response.ok) {
           if (response.status === 401) {
-            // Token expired or invalid
-            localStorage.removeItem('token');
+            expireSession();
             setExpenses([]);
-            setLoadError({ message: 'Your session may have expired. Please sign in again.', retryable: false });
+            setLoadError(null);
             return;
           }
           throw new Error('Failed to fetch expenses');
@@ -183,6 +183,12 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
 
     fetchExpenses();
   }, [loadAttempt]);
+
+  useEffect(() => {
+    const handleSessionAuthenticated = () => setLoadAttempt(attempt => attempt + 1);
+    window.addEventListener(SESSION_AUTHENTICATED_EVENT, handleSessionAuthenticated);
+    return () => window.removeEventListener(SESSION_AUTHENTICATED_EVENT, handleSessionAuthenticated);
+  }, []);
 
   const retryLoadingExpenses = () => setLoadAttempt(attempt => attempt + 1);
 
@@ -263,6 +269,11 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
         body: JSON.stringify(expenseData)
       });
 
+      if (response.status === 401) {
+        expireSession();
+        return false;
+      }
+
       if (!response.ok) {
         const error = await response.json();
         throw new Error(error.message || 'Failed to add expense');
@@ -306,6 +317,11 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
           'Content-Type': 'application/json'
         }
       });
+
+      if (response.status === 401) {
+        expireSession();
+        return;
+      }
 
       if (!response.ok) {
         const error = await response.json();
@@ -354,6 +370,12 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
               'Content-Type': 'application/json'
             }
           });
+
+          if (response.status === 401) {
+            expireSession();
+            failedIds.push(expense.id);
+            break;
+          }
 
           if (!response.ok) {
             failedIds.push(expense.id);
@@ -412,6 +434,11 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
         },
         body: JSON.stringify(updatedExpense)
       });
+
+      if (response.status === 401) {
+        expireSession();
+        return false;
+      }
 
       if (!response.ok) {
         const error = await response.json();
