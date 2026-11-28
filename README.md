@@ -18,12 +18,13 @@ ExpenseNest is a modern, user-friendly expense tracking application built with R
 
 ## Testing
 
-The project uses Vitest and React Testing Library. The test suite contains 14 tests covering the authentication flow, expense CRUD operations, and API and network error handling.
+The project uses Vitest and React Testing Library. Run the MongoDB-free suite with:
 
-Run the tests with:
-```bash
-npm test -- --run
+```powershell
+npx vitest run --exclude src/server/tests/api.test.js
 ```
+
+The backend API integration suite requires a dedicated MongoDB test instance and explicit isolation confirmation. Read [src/server/tests/README.md](./src/server/tests/README.md) before configuring `TEST_MONGODB_URI`; do not run that suite against development or production data.
 
 ## Tech Stack
 
@@ -96,6 +97,19 @@ npm run dev
 ```
 
 5. Open http://localhost:5173 in your browser
+
+### Backend Operations
+
+- `GET /api/test` is a liveness check. It confirms the HTTP application is responding but does not check MongoDB.
+- `GET /api/health/ready` is a readiness check. It returns `200` with `{"status":"ready"}` only when Mongoose is connected; while MongoDB is disconnected or connecting it returns `503` with `{"status":"not_ready"}`. Responses do not include database details.
+- Configure the hosting platform's deployment health check to use `/api/health/ready`, so traffic is sent only after the backend is ready to serve database-dependent requests.
+- On `SIGTERM` or `SIGINT`, the backend stops accepting new connections, allows active requests to finish, then disconnects from MongoDB. HTTP draining and MongoDB disconnection each have a bounded timeout. If HTTP draining times out, remaining connections are force-closed before MongoDB cleanup; if either phase fails or times out, the process records a nonzero exit status and does not report a successful shutdown.
+
+Backend environment variables:
+
+- Required: `MONGODB_URI`, `JWT_SECRET` (at least 32 non-whitespace characters in production), `FRONTEND_URL` (required in production), and `TRUST_PROXY` (required in production; explicit trusted proxy IPs/CIDRs only).
+- `NODE_ENV=production` selects production validation and must be set in production.
+- Optional: `PORT` (defaults to `5000` when not supplied) and `MONGODB_DB_NAME` (defaults to `expensenest`).
 
 ## Deployment
 

@@ -19,7 +19,11 @@ const userSchema = new mongoose.Schema({
 
 const User = mongoose.model('User', userSchema);
 
-const createApp = (frontendOrigin = 'http://localhost:5173', trustedProxyAddresses = []) => {
+const createApp = (
+  frontendOrigin = 'http://localhost:5173',
+  trustedProxyAddresses = [],
+  isDatabaseReady = () => mongoose.connection.readyState === 1
+) => {
   const app = express();
 
   app.set('trust proxy', trustedProxyAddresses);
@@ -69,6 +73,13 @@ const auth = async (req, res, next) => {
 // Test route
 app.get('/api/test', (req, res) => {
   res.json({ message: 'Server is running!' });
+});
+
+app.get('/api/health/ready', (_req, res) => {
+  if (!isDatabaseReady()) {
+    return res.status(503).json({ status: 'not_ready' });
+  }
+  return res.status(200).json({ status: 'ready' });
 });
 
 // Register Route
@@ -282,10 +293,12 @@ app.delete('/api/expenses/:id', auth, async (req, res) => {
 });
 
 app.use((error, _req, res, next) => {
+  if (res.headersSent) return next(error);
   if (error?.type === 'entity.too.large') {
     return res.status(413).json({ message: 'Request body is too large.' });
   }
-  return next(error);
+  console.error('Unhandled request error');
+  return res.status(500).json({ message: 'Server error' });
 });
 
   return app;
