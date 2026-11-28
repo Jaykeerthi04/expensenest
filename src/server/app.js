@@ -23,10 +23,13 @@ const createApp = (frontendOrigin = 'http://localhost:5173', trustedProxyAddress
   const app = express();
 
   app.set('trust proxy', trustedProxyAddresses);
-  app.use(express.json());
   app.use(cors({
     origin: (origin, callback) => callback(null, origin === frontendOrigin),
     credentials: true
+  }));
+  app.use(express.json({
+    limit: '100kb',
+    type: req => !(req.method === 'PUT' && req.path === '/api/user/profile')
   }));
 
   const createAuthRateLimiter = (limit, windowMs) => rateLimit({
@@ -152,7 +155,7 @@ app.get('/api/user/profile', auth, async (req, res) => {
 });
 
 // Update user profile
-app.put('/api/user/profile', auth, validate(profileUpdateSchema), async (req, res) => {
+app.put('/api/user/profile', auth, express.json({ limit: '3mb' }), validate(profileUpdateSchema), async (req, res) => {
   try {
     const { username, profilePic } = req.body;
     
@@ -276,6 +279,13 @@ app.delete('/api/expenses/:id', auth, async (req, res) => {
     console.error('Error deleting expense:', error);
     res.status(500).json({ message: 'Server error' });
   }
+});
+
+app.use((error, _req, res, next) => {
+  if (error?.type === 'entity.too.large') {
+    return res.status(413).json({ message: 'Request body is too large.' });
+  }
+  return next(error);
 });
 
   return app;

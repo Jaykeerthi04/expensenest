@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Profile from './Profile';
 
 const profile = {
@@ -15,10 +15,13 @@ const jsonResponse = (body: unknown, status = 200): Response =>
     headers: { 'Content-Type': 'application/json' }
   });
 
-const loadProfile = (updatedProfile = { ...profile, username: 'Saved name' }) => {
+const loadProfile = (
+  updatedProfile = { ...profile, username: 'Saved name' },
+  loadedProfile = profile
+) => {
   localStorage.setItem('token', 'test-token');
   vi.mocked(global.fetch)
-    .mockResolvedValueOnce(jsonResponse(profile))
+    .mockResolvedValueOnce(jsonResponse(loadedProfile))
     .mockResolvedValueOnce(jsonResponse(updatedProfile));
   render(<Profile />);
 };
@@ -27,6 +30,10 @@ describe('Profile draft editing', () => {
   beforeEach(() => {
     localStorage.clear();
     vi.resetAllMocks();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it('restores both the username and photo draft when editing is cancelled', async () => {
@@ -99,5 +106,122 @@ describe('Profile draft editing', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit Profile' }));
     expect(screen.getByRole('button', { name: 'Choose profile photo' })).toBeEnabled();
+  });
+
+  it.each(['image/jpeg', 'image/png', 'image/webp'])(
+    'previews an allowed %s file',
+    async mimeType => {
+      loadProfile();
+      await screen.findByRole('button', { name: 'Edit Profile' });
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Profile' }));
+      fireEvent.change(screen.getByLabelText('Profile photo'), {
+        target: { files: [new File(['image'], 'photo', { type: mimeType })] }
+      });
+
+      await waitFor(() => {
+        expect(screen.getByAltText('Profile').getAttribute('src')).toMatch(
+          new RegExp(`^data:${mimeType.replace('/', '\\/')};base64,`)
+        );
+      });
+    }
+  );
+
+  it('rejects unsupported image MIME types without replacing the saved photo', async () => {
+    loadProfile();
+    await screen.findByRole('button', { name: 'Edit Profile' });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Profile' }));
+    fireEvent.change(screen.getByLabelText('Profile photo'), {
+      target: { files: [new File(['image'], 'photo.gif', { type: 'image/gif' })] }
+    });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Choose a JPEG, PNG, or WebP image.');
+    expect(screen.getByAltText('Profile')).toHaveAttribute('src', profile.profilePic);
+  });
+
+  it('accepts a file exactly 2 MB in size', async () => {
+    loadProfile();
+    await screen.findByRole('button', { name: 'Edit Profile' });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Profile' }));
+    const readAsDataURL = vi.spyOn(FileReader.prototype, 'readAsDataURL')
+      .mockImplementation(function (this: FileReader) {
+        Object.defineProperty(this, 'result', {
+          configurable: true,
+          value: 'data:image/png;base64,AAAA'
+        });
+        this.onload?.(new ProgressEvent('load') as ProgressEvent<FileReader>);
+      });
+    const exactLimitFile = new File([new Uint8Array(2 * 1024 * 1024)], 'photo.png', {
+      type: 'image/png'
+    });
+
+    fireEvent.change(screen.getByLabelText('Profile photo'), {
+      target: { files: [exactLimitFile] }
+    });
+
+    await waitFor(() => {
+      expect(readAsDataURL).toHaveBeenCalledOnce();
+      expect(screen.getByAltText('Profile')).toHaveAttribute('src', 'data:image/png;base64,AAAA');
+    });
+  });
+
+  it('rejects a file larger than 2 MB without replacing the saved photo', async () => {
+    loadProfile();
+    await screen.findByRole('button', { name: 'Edit Profile' });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Profile' }));
+    const readAsDataURL = vi.spyOn(FileReader.prototype, 'readAsDataURL');
+
+    fireEvent.change(screen.getByLabelText('Profile photo'), {
+      target: {
+        files: [new File([new Uint8Array(2 * 1024 * 1024 + 1)], 'large.png', { type: 'image/png' })]
+      }
+    });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Profile photos must be 2 MB or smaller.');
+    expect(screen.getByAltText('Profile')).toHaveAttribute('src', profile.profilePic);
+    expect(readAsDataURL).not.toHaveBeenCalled();
+  });
+
+  it('shows FileReader failures and keeps the previously saved photo', async () => {
+    loadProfile();
+    await screen.findByRole('button', { name: 'Edit Profile' });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Profile' }));
+    vi.spyOn(FileReader.prototype, 'readAsDataURL')
+      .mockImplementation(function (this: FileReader) {
+        this.onerror?.(new ProgressEvent('error') as ProgressEvent<FileReader>);
+      });
+
+    fireEvent.change(screen.getByLabelText('Profile photo'), {
+      target: { files: [new File(['image'], 'photo.png', { type: 'image/png' })] }
+    });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not read the selected photo. Please try another image.'
+    );
+    expect(screen.getByAltText('Profile')).toHaveAttribute('src', profile.profilePic);
+  });
+
+  it('shows profile update server errors without discarding the photo', async () => {
+    localStorage.setItem('token', 'test-token');
+    vi.mocked(global.fetch)
+      .mockResolvedValueOnce(jsonResponse(profile))
+      .mockResolvedValueOnce(jsonResponse({ message: 'Unavailable' }, 500));
+    render(<Profile />);
+    await screen.findByRole('button', { name: 'Edit Profile' });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Profile' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to update profile');
+    expect(screen.getByAltText('Profile')).toHaveAttribute('src', profile.profilePic);
+  });
+
+  it('does not replace an explicitly cleared server photo with cached profile data', async () => {
+    const cachedProfile = { ...profile };
+    localStorage.setItem('user', JSON.stringify(cachedProfile));
+    loadProfile({ ...profile, profilePic: '' }, { ...profile, profilePic: '' });
+
+    await screen.findByRole('button', { name: 'Edit Profile' });
+
+    expect(screen.queryByAltText('Profile')).not.toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem('user') ?? '{}').profilePic).toBe('');
   });
 });

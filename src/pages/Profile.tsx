@@ -6,6 +6,10 @@ import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
 import config from '../config';
 import { expireSession } from '../utils/session';
+import { fetchWithTimeout } from '../utils/api';
+
+const MAX_PROFILE_IMAGE_SIZE_BYTES = 2 * 1024 * 1024;
+const ALLOWED_PROFILE_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 interface UserProfile {
   username: string;
@@ -57,7 +61,7 @@ const Profile: React.FC = () => {
         }
 
         // Then fetch latest data from server
-        const response = await fetch(`${config.API_URL}/api/user/profile`, {
+        const response = await fetchWithTimeout(`${config.API_URL}/api/user/profile`, {
           headers: {
             'Authorization': `Bearer ${token}`
           }
@@ -77,7 +81,9 @@ const Profile: React.FC = () => {
           username: serverData.username || userData?.username || '',
           email: serverData.email || userData?.email || '',
           createdAt: serverData.createdAt || userData?.createdAt || new Date().toISOString(),
-          profilePic: serverData.profilePic || userData?.profilePic || null
+          profilePic: Object.prototype.hasOwnProperty.call(serverData, 'profilePic')
+            ? serverData.profilePic ?? null
+            : userData?.profilePic ?? null
         };
         
         setProfile(updatedProfile);
@@ -99,14 +105,33 @@ const Profile: React.FC = () => {
 
   const handleProfilePicChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const result = reader.result as string;
-        setProfilePic(result);
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+
+    if (!ALLOWED_PROFILE_IMAGE_TYPES.has(file.type)) {
+      setError('Choose a JPEG, PNG, or WebP image.');
+      return;
     }
+    if (file.size > MAX_PROFILE_IMAGE_SIZE_BYTES) {
+      setError('Profile photos must be 2 MB or smaller.');
+      return;
+    }
+
+    setError('');
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setProfilePic(reader.result);
+      } else {
+        setError('Could not read the selected photo. Please try another image.');
+      }
+    };
+    reader.onerror = () => {
+      setError('Could not read the selected photo. Please try another image.');
+    };
+    reader.onabort = () => {
+      setError('Reading the selected photo was cancelled. Please try again.');
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleEditClick = () => {
@@ -119,7 +144,7 @@ const Profile: React.FC = () => {
       const token = localStorage.getItem('token');
       if (!token) throw new Error('No authentication token found');
 
-      const response = await fetch(`${config.API_URL}/api/user/profile`, {
+      const response = await fetchWithTimeout(`${config.API_URL}/api/user/profile`, {
         method: 'PUT',
         headers: {
           'Authorization': `Bearer ${token}`,
@@ -127,7 +152,7 @@ const Profile: React.FC = () => {
         },
         body: JSON.stringify({
           username: editedUsername,
-          profilePic
+          ...(profilePic !== null ? { profilePic } : {})
         })
       });
 
@@ -223,7 +248,7 @@ const Profile: React.FC = () => {
                 type="file"
                 ref={fileInputRef}
                 onChange={handleProfilePicChange}
-                accept="image/*"
+                accept="image/jpeg,image/png,image/webp"
                 aria-label="Profile photo"
                 className="hidden"
               />
