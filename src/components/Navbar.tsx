@@ -39,6 +39,7 @@ const Navbar: React.FC = () => {
               <Link
                 key={link.path}
                 to={link.path}
+                aria-current={isActive(link.path) ? 'page' : undefined}
                 className={`flex items-center space-x-1 px-1 py-2 text-sm font-medium transition-all duration-200 relative group ${
                   isActive(link.path)
                     ? 'text-blue-600'
@@ -61,6 +62,7 @@ const Navbar: React.FC = () => {
           <div className="hidden md:flex items-center space-x-3">
             <Link
               to="/profile"
+              aria-current={isActive('/profile') ? 'page' : undefined}
               className={`flex items-center space-x-1 px-1 py-2 text-sm font-medium transition-all duration-200 relative group ${
                 isActive('/profile')
                   ? 'text-blue-600'
@@ -90,6 +92,8 @@ const Navbar: React.FC = () => {
             className="md:hidden transition-transform duration-200 hover:scale-110"
             onClick={() => setIsMenuOpen(!isMenuOpen)}
             aria-label="Toggle menu"
+            aria-expanded={isMenuOpen}
+            aria-controls="mobile-navigation"
           >
             {isMenuOpen ? <X size={24} /> : <Menu size={24} />}
           </button>
@@ -97,14 +101,14 @@ const Navbar: React.FC = () => {
       </div>
 
       {/* Mobile Navigation */}
-      {isMenuOpen && (
-        <div className="md:hidden bg-white border-t border-gray-200">
+      <div id="mobile-navigation" hidden={!isMenuOpen} className="md:hidden bg-white border-t border-gray-200">
           <div className="container mx-auto px-4 py-2">
             <nav className="flex flex-col space-y-1">
               {links.map((link) => (
                 <Link
                   key={link.path}
                   to={link.path}
+                  aria-current={isActive(link.path) ? 'page' : undefined}
                   onClick={() => setIsMenuOpen(false)}
                   className={`flex items-center space-x-2 px-3 py-2 rounded-md text-sm font-medium transition-all duration-200 ${
                     isActive(link.path)
@@ -118,6 +122,7 @@ const Navbar: React.FC = () => {
               ))}
               <Link
                 to="/profile"
+                aria-current={isActive('/profile') ? 'page' : undefined}
                 onClick={() => setIsMenuOpen(false)}
                 className={`flex items-center space-x-2 px-3 py-2 rounded-md text-sm font-medium transition-all duration-200 ${
                   isActive('/profile')
@@ -137,8 +142,7 @@ const Navbar: React.FC = () => {
               </button>
             </nav>
           </div>
-        </div>
-      )}
+      </div>
     </div>
   );
 };

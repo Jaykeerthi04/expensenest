@@ -76,7 +76,7 @@ const ExpenseList: React.FC<ExpenseListProps> = ({ expenses, hasExpenses, onEdit
                     <button
                       onClick={event => onEdit(expense, event.currentTarget)}
                       className="inline-flex items-center justify-center w-8 h-8 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-all duration-200"
-                      aria-label="Edit expense"
+                      aria-label={`Edit ${expense.category} expense for ₹${expense.amount.toFixed(2)} on ${expense.date}`}
                     >
                       <Edit size={18} />
                     </button>
@@ -84,7 +84,7 @@ const ExpenseList: React.FC<ExpenseListProps> = ({ expenses, hasExpenses, onEdit
                   <button
                     onClick={() => deleteExpense(expense.id)}
                     className="inline-flex items-center justify-center w-8 h-8 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-all duration-200"
-                    aria-label="Delete expense"
+                    aria-label={`Delete ${expense.category} expense for ₹${expense.amount.toFixed(2)} on ${expense.date}`}
                   >
                     <Trash2 size={18} />
                   </button>

@@ -125,6 +125,8 @@ const ExpenseForm: React.FC<ExpenseFormProps> = ({
         <motion.div
           initial={{ opacity: 0, scale: 0.9 }}
           animate={{ opacity: 1, scale: 1 }}
+          id="expense-form-error"
+          role="alert"
           className="bg-red-50 border-2 border-red-200 text-red-800 p-4 rounded-lg font-medium"
         >
           {error}
@@ -134,7 +136,7 @@ const ExpenseForm: React.FC<ExpenseFormProps> = ({
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {/* Amount Input */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-2">
+          <label htmlFor="expense-amount" className="block text-sm font-medium text-gray-700 mb-2">
             Amount
           </label>
           <div className="relative">
@@ -142,12 +144,15 @@ const ExpenseForm: React.FC<ExpenseFormProps> = ({
               ₹
             </div>
             <input
+              id="expense-amount"
               type="number"
               min="0.01"
               step="0.01"
               placeholder="0.00"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
+              aria-invalid={error === 'Please enter a valid amount'}
+              aria-describedby={error === 'Please enter a valid amount' ? 'expense-form-error' : undefined}
               required
               className="w-full pl-8 pr-4 py-2.5 border border-gray-300 rounded-lg text-gray-900 placeholder-gray-400 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all duration-200"
             />
@@ -156,10 +161,11 @@ const ExpenseForm: React.FC<ExpenseFormProps> = ({
         
         {/* Category Select */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-2">
+          <label htmlFor="expense-category" className="block text-sm font-medium text-gray-700 mb-2">
             Category
           </label>
           <select
+            id="expense-category"
             value={category}
             onChange={(e) => setCategory(e.target.value as Category)}
             required
@@ -183,7 +189,7 @@ const ExpenseForm: React.FC<ExpenseFormProps> = ({
       
       {/* Date Input */}
       <div>
-        <label className="block text-sm font-medium text-gray-700 mb-2">
+        <label htmlFor="expense-date" className="block text-sm font-medium text-gray-700 mb-2">
           Date
         </label>
         <div className="relative">
@@ -191,6 +197,7 @@ const ExpenseForm: React.FC<ExpenseFormProps> = ({
             <Calendar size={20} />
           </div>
           <input
+            id="expense-date"
             type="date"
             value={date}
             onChange={(e) => setDate(e.target.value)}
@@ -202,7 +209,7 @@ const ExpenseForm: React.FC<ExpenseFormProps> = ({
       
       {/* Notes Input */}
       <div>
-        <label className="block text-sm font-medium text-gray-700 mb-2">
+        <label htmlFor="expense-notes" className="block text-sm font-medium text-gray-700 mb-2">
           Notes (Optional)
         </label>
         <div className="relative">
@@ -210,6 +217,7 @@ const ExpenseForm: React.FC<ExpenseFormProps> = ({
             <FileText size={20} />
           </div>
           <input
+            id="expense-notes"
             type="text"
             placeholder="Add notes about this expense"
             value={notes}

@@ -3,6 +3,7 @@ import { useExpenses } from '../context/ExpenseContext';
 import { CategoryTotal, Category, Expense } from '../types';
 import { CATEGORY_COLORS } from '../constants';
 import { X } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import Card, { CardTitle, CardContent } from '../components/ui/Card';
 import ExpenseChart from '../components/ExpenseChart';
 import ExpenseForm from '../components/ExpenseForm';
@@ -12,7 +13,7 @@ import PeriodSelector from '../components/PeriodSelector';
 import { downloadCsv, getExpensesCsvFilename, serializeExpensesToCsv } from '../utils/csv';
 
 const Dashboard: React.FC = () => {
-  const { expenses, totalExpenses, budgets } = useExpenses();
+  const { expenses, totalExpenses, budgets, isLoading, loadError, retryLoadingExpenses } = useExpenses();
   const [activeTab, setActiveTab] = useState<'expenses' | 'budgets'>('expenses');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<Category | ''>('');
@@ -245,6 +246,39 @@ const Dashboard: React.FC = () => {
     };
   }, [expenses]);
 
+  if (isLoading || loadError) {
+    return (
+      <main className="container mx-auto px-4 py-8">
+        {isLoading ? (
+          <p role="status" aria-live="polite" className="py-12 text-center text-gray-600">
+            Loading your expenses...
+          </p>
+        ) : (
+          <section role="alert" className="mx-auto max-w-xl rounded-xl border border-red-200 bg-red-50 p-6 text-center">
+            <h1 className="text-lg font-semibold text-red-900">Unable to load expenses</h1>
+            <p className="mt-2 text-sm text-red-800">{loadError?.message}</p>
+            {loadError?.retryable ? (
+              <button
+                type="button"
+                onClick={retryLoadingExpenses}
+                className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+              >
+                Try again
+              </button>
+            ) : (
+              <Link
+                to="/login"
+                className="mt-4 inline-block rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+              >
+                Sign in
+              </Link>
+            )}
+          </section>
+        )}
+      </main>
+    );
+  }
+
   return (
     <div className="container mx-auto px-4 py-8">
       <div className="flex flex-col space-y-6">
@@ -276,7 +310,13 @@ const Dashboard: React.FC = () => {
           <Card className="rounded-2xl shadow-lg hover:shadow-xl transition-all duration-200">
             <CardContent className="p-6">
               <h2 className="text-xl font-bold text-gray-900 mb-4">Expense Breakdown</h2>
-              <ExpenseChart data={categoryTotals} />
+              {categoryTotals.length > 0 ? (
+                <ExpenseChart data={categoryTotals} />
+              ) : (
+                <p role="status" className="py-8 text-center text-sm text-gray-500">
+                  Add expenses to see your spending breakdown.
+                </p>
+              )}
             </CardContent>
           </Card>
         </div>

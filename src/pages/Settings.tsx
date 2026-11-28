@@ -192,12 +192,13 @@ const Settings: React.FC = () => {
           transition={{ duration: 0.4 }}
         >
           <h1 className="text-4xl font-bold text-gray-900 mb-2">Settings</h1>
-          <p className="text-gray-600 mb-8">Manage your budgets, data, and account preferences</p>
+          <p className="text-gray-600 mb-8">Manage your budgets and expense data</p>
           
           {successMessage && (
             <motion.div
               initial={{ opacity: 0, y: -10 }}
               animate={{ opacity: 1, y: 0 }}
+              role="status"
               className="mb-6 p-4 bg-green-50 border-2 border-green-200 text-green-800 rounded-lg flex items-center space-x-2"
             >
               <CheckCircle size={20} />
@@ -333,45 +334,6 @@ const Settings: React.FC = () => {
             </CardContent>
           </Card>
           
-          {/* Account Settings */}
-          <Card className="rounded-2xl shadow-lg p-6 bg-white hover:shadow-xl transition-all duration-200">
-            <CardTitle className="font-bold text-lg mb-4">Account Settings</CardTitle>
-            <CardContent className="p-0">
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Display Name</label>
-                  <input
-                    type="text"
-                    placeholder="Your Name"
-                    defaultValue="User"
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg text-gray-900 placeholder-gray-400 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all duration-200"
-                  />
-                </div>
-                
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Email Address</label>
-                  <input
-                    type="email"
-                    placeholder="your.email@example.com"
-                    defaultValue="user@example.com"
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg text-gray-900 placeholder-gray-400 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all duration-200"
-                  />
-                </div>
-                
-                <motion.div
-                  whileHover={{ scale: 1.02 }}
-                  whileTap={{ scale: 0.98 }}
-                  className="pt-4"
-                >
-                  <Button
-                    className="shadow-lg hover:scale-105 transition-all duration-200"
-                  >
-                    Save Account Settings
-                  </Button>
-                </motion.div>
-              </div>
-            </CardContent>
-          </Card>
         </motion.div>
       </div>
     </div>

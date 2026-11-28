@@ -60,6 +60,10 @@ describe('ExpenseForm edit mode', () => {
   it('populates all edit fields from the selected expense', async () => {
     await renderEditForm();
 
+    expect(screen.getByLabelText('Amount')).toBeInTheDocument();
+    expect(screen.getByLabelText('Category')).toBeInTheDocument();
+    expect(screen.getByLabelText('Date')).toBeInTheDocument();
+    expect(screen.getByLabelText('Notes (Optional)')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('0.00')).toHaveValue(125);
     expect(screen.getByRole('combobox')).toHaveValue('Food');
     expect(screen.getByDisplayValue('2024-09-14')).toBeInTheDocument();

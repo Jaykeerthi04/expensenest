@@ -177,14 +177,20 @@ const ExpenseChart: React.FC<ExpenseChartProps> = ({ data }) => {
   
   return (
     <div className="relative">
-      <canvas 
+      <canvas
         ref={canvasRef} 
         width={300} 
         height={300}
-        className="mx-auto cursor-pointer"
+        role="img"
+        aria-label={`Expense breakdown chart${data.length ? `: ${data.map(item => `${item.category} ${formatAmount(item.amount)}`).join(', ')}` : ': no expense data available'}`}
+        aria-describedby="expense-chart-description"
+        className="mx-auto h-auto w-full max-w-[300px] cursor-pointer"
         onMouseMove={handleCanvasMouseMove}
         onMouseLeave={handleCanvasMouseLeave}
       />
+      <p id="expense-chart-description" className="sr-only">
+        Donut chart showing spending by category. The category names, amounts, and percentages are listed below.
+      </p>
       
       {hoveredSegment && (
         <div 

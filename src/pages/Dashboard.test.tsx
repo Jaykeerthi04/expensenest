@@ -87,6 +87,56 @@ const setSelectValue = (label: string, value: string) => {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 };
 
+describe('Dashboard loading states', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.resetAllMocks();
+  });
+
+  it('shows loading feedback before displaying a successful empty state', async () => {
+    let resolveFetch!: (response: Response) => void;
+    const pendingFetch = new Promise<Response>(resolve => {
+      resolveFetch = resolve;
+    });
+    localStorage.setItem('token', 'test-token');
+    vi.mocked(global.fetch).mockReturnValue(pendingFetch);
+
+    render(
+      <ExpenseProvider>
+        <Dashboard />
+      </ExpenseProvider>
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent('Loading your expenses...');
+    expect(screen.queryByText('No expenses yet. Add your first expense!')).not.toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /expense breakdown chart/i })).not.toBeInTheDocument();
+
+    resolveFetch(jsonResponse([]));
+    expect(await screen.findByText('No expenses yet. Add your first expense!')).toBeInTheDocument();
+    expect(screen.getByText('Add expenses to see your spending breakdown.')).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /expense breakdown chart/i })).not.toBeInTheDocument();
+  });
+
+  it('shows a fetch failure and retries successfully', async () => {
+    localStorage.setItem('token', 'test-token');
+    vi.mocked(global.fetch)
+      .mockRejectedValueOnce(new Error('Network unavailable'))
+      .mockResolvedValueOnce(jsonResponse([]));
+
+    render(
+      <ExpenseProvider>
+        <Dashboard />
+      </ExpenseProvider>
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Unable to load expenses' })).toBeInTheDocument();
+    expect(screen.getAllByRole('alert').some(alert => alert.textContent?.includes('Failed to load expenses.'))).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('No expenses yet. Add your first expense!')).toBeInTheDocument();
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('Dashboard expense editing', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -95,7 +145,7 @@ describe('Dashboard expense editing', () => {
 
   it('opens the selected expense in the edit form and closes on cancel', async () => {
     await renderDashboard();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit expense' }));
+    fireEvent.click(screen.getByRole('button', { name: /Edit Food expense/ }));
 
     const dialog = screen.getByRole('dialog', { name: 'Edit Expense' });
     expect(dialog).toBeInTheDocument();
@@ -103,7 +153,7 @@ describe('Dashboard expense editing', () => {
     expect(screen.getByPlaceholderText('0.00')).toHaveValue(125);
     expect(screen.getByPlaceholderText('Add notes about this expense')).toHaveValue('Lunch');
 
-    const editButton = screen.getByRole('button', { name: 'Edit expense' });
+    const editButton = screen.getByRole('button', { name: /Edit Food expense/ });
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(document.activeElement).toBe(editButton);
@@ -112,7 +162,7 @@ describe('Dashboard expense editing', () => {
 
   it('closes on Escape when no update is in progress', async () => {
     await renderDashboard();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit expense' }));
+    fireEvent.click(screen.getByRole('button', { name: /Edit Food expense/ }));
 
     fireEvent.keyDown(document, { key: 'Escape' });
 
@@ -121,7 +171,7 @@ describe('Dashboard expense editing', () => {
 
   it('closes on backdrop click when no update is in progress', async () => {
     await renderDashboard();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit expense' }));
+    fireEvent.click(screen.getByRole('button', { name: /Edit Food expense/ }));
     const dialog = screen.getByRole('dialog');
     const backdrop = dialog.parentElement;
     expect(backdrop).not.toBeNull();
@@ -144,7 +194,7 @@ describe('Dashboard expense editing', () => {
       resolveUpdate = resolve;
     });
     await renderDashboard(pendingUpdate);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit expense' }));
+    fireEvent.click(screen.getByRole('button', { name: /Edit Food expense/ }));
     const dialog = screen.getByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
 
@@ -166,7 +216,7 @@ describe('Dashboard expense editing', () => {
 
   it('keeps the dialog open and preserves form values after an update failure', async () => {
     await renderDashboard(jsonResponse({ message: 'Update rejected' }, 500));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit expense' }));
+    fireEvent.click(screen.getByRole('button', { name: /Edit Food expense/ }));
     const dialog = screen.getByRole('dialog');
     fireEvent.change(within(dialog).getByPlaceholderText('0.00'), { target: { value: '175' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
@@ -178,7 +228,7 @@ describe('Dashboard expense editing', () => {
 
   it('traps keyboard focus within the dialog', async () => {
     await renderDashboard();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit expense' }));
+    fireEvent.click(screen.getByRole('button', { name: /Edit Food expense/ }));
     const dialog = screen.getByRole('dialog');
     const closeButton = within(dialog).getByRole('button', { name: 'Close edit expense dialog' });
     const cancelButton = within(dialog).getByRole('button', { name: 'Cancel' });
@@ -194,7 +244,7 @@ describe('Dashboard expense editing', () => {
 
   it('includes the tabindex wrapper and excludes hidden controls from focus wrapping', async () => {
     await renderDashboard();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit expense' }));
+    fireEvent.click(screen.getByRole('button', { name: /Edit Food expense/ }));
     const dialog = screen.getByRole('dialog');
     const submitButton = within(dialog).getByRole('button', { name: 'Save Changes' });
     const cancelButton = within(dialog).getByRole('button', { name: 'Cancel' });
@@ -212,7 +262,7 @@ describe('Dashboard expense editing', () => {
 
   it('closes the dialog after a successful update and reflects the updated expense', async () => {
     await renderDashboard();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit expense' }));
+    fireEvent.click(screen.getByRole('button', { name: /Edit Food expense/ }));
     const dialog = screen.getByRole('dialog');
     fireEvent.change(within(dialog).getByPlaceholderText('0.00'), { target: { value: '150' } });
     fireEvent.change(within(dialog).getByRole('combobox'), { target: { value: 'Travel' } });
@@ -303,10 +353,22 @@ describe('Dashboard expense discovery', () => {
     expect(screen.getByLabelText('Sort direction')).toHaveValue('desc');
   });
 
+  it('gives each row contextual edit and delete action names', async () => {
+    await renderDashboard(undefined, discoveryExpenses);
+
+    const editNames = screen.getAllByRole('button', { name: /^Edit / }).map(button => button.getAttribute('aria-label'));
+    const deleteNames = screen.getAllByRole('button', { name: /^Delete / }).map(button => button.getAttribute('aria-label'));
+    expect(editNames).toHaveLength(3);
+    expect(deleteNames).toHaveLength(3);
+    expect(new Set(editNames).size).toBe(3);
+    expect(new Set(deleteNames).size).toBe(3);
+    expect(editNames.some(name => name?.includes('Travel expense'))).toBe(true);
+  });
+
   it('clears filters and restores all expenses', async () => {
     await renderDashboard(undefined, discoveryExpenses);
     fireEvent.change(screen.getByLabelText('Search notes'), { target: { value: 'no match' } });
-    expect(screen.getByRole('status')).toHaveTextContent('No expenses match your search or filters.');
+    expect(screen.getAllByRole('status').some(status => status.textContent?.includes('No expenses match your search or filters.'))).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(getDisplayedNotes()).toEqual(['Lunch', 'Groceries', 'Coffee']);
@@ -363,7 +425,7 @@ describe('Dashboard expense discovery', () => {
       notes: 'Updated coffee'
     }), discoveryExpenses);
     fireEvent.change(screen.getByLabelText('Search notes'), { target: { value: 'coffee' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Edit expense' }));
+    fireEvent.click(screen.getByRole('button', { name: /Edit Travel expense/ }));
 
     const dialog = screen.getByRole('dialog', { name: 'Edit Expense' });
     expect(within(dialog).getByPlaceholderText('0.00')).toHaveValue(50);
@@ -382,13 +444,13 @@ describe('Dashboard expense discovery', () => {
     await renderDashboard(undefined, discoveryExpenses);
     setSelectValue('Category', 'Travel');
     const row = screen.getByRole('row', { name: /Coffee/ });
-    fireEvent.click(within(row).getByRole('button', { name: 'Delete expense' }));
+    fireEvent.click(within(row).getByRole('button', { name: /Delete Travel expense/ }));
 
     await waitFor(() => expect(global.fetch).toHaveBeenCalledWith(
       expect.stringContaining(`/api/expenses/${selectedExpense._id}`),
       expect.objectContaining({ method: 'DELETE' })
     ));
-    expect(screen.getByRole('status')).toHaveTextContent('No expenses match your search or filters.');
+    expect(screen.getAllByRole('status').some(status => status.textContent?.includes('No expenses match your search or filters.'))).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(screen.getByText('Lunch')).toBeInTheDocument();
   });

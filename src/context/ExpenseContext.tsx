@@ -16,6 +16,8 @@ interface ExpenseContextType {
   budgets: Budget[];
   setBudgets: React.Dispatch<React.SetStateAction<Budget[]>>;
   isLoading: boolean;
+  loadError: { message: string; retryable: boolean } | null;
+  retryLoadingExpenses: () => void;
   isClearing: boolean;
 }
 
@@ -88,6 +90,8 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
   const [selectedPeriod, setSelectedPeriod] = useState<Period>('Monthly');
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<{ message: string; retryable: boolean } | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [isClearing, setIsClearing] = useState(false);
   const clearingRef = React.useRef(false);
   
@@ -130,6 +134,7 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
     const fetchExpenses = async () => {
       try {
         setIsLoading(true);
+        setLoadError(null);
         const token = localStorage.getItem('token');
         
         if (!token) {
@@ -151,6 +156,7 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
             // Token expired or invalid
             localStorage.removeItem('token');
             setExpenses([]);
+            setLoadError({ message: 'Your session may have expired. Please sign in again.', retryable: false });
             return;
           }
           throw new Error('Failed to fetch expenses');
@@ -164,8 +170,9 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
         setExpenses(formattedExpenses);
       } catch (error) {
         console.error('Error fetching expenses:', error);
+        setLoadError({ message: 'Failed to load expenses. Please try again.', retryable: true });
         setToast({
-          message: 'Failed to load expenses',
+          message: 'Failed to load expenses. Please try again.',
           type: 'error'
         });
         setExpenses([]);
@@ -175,7 +182,9 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
     };
 
     fetchExpenses();
-  }, []);
+  }, [loadAttempt]);
+
+  const retryLoadingExpenses = () => setLoadAttempt(attempt => attempt + 1);
 
   // Save budgets to localStorage whenever they change
   useEffect(() => {
@@ -450,6 +459,8 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
       budgets,
       setBudgets,
       isLoading,
+      loadError,
+      retryLoadingExpenses,
       isClearing,
     }}>
       {children}
