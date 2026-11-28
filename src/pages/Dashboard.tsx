@@ -13,6 +13,12 @@ import PeriodSelector from '../components/PeriodSelector';
 const Dashboard: React.FC = () => {
   const { expenses, totalExpenses, budgets } = useExpenses();
   const [activeTab, setActiveTab] = useState<'expenses' | 'budgets'>('expenses');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<Category | ''>('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [sortField, setSortField] = useState<'date' | 'amount' | 'notes'>('date');
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
   const [expenseToEdit, setExpenseToEdit] = useState<Expense | null>(null);
   const [isEditSubmitting, setIsEditSubmitting] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -106,6 +112,52 @@ const Dashboard: React.FC = () => {
   const handleEditSubmittingChange = (isSubmitting: boolean) => {
     isEditSubmittingRef.current = isSubmitting;
     setIsEditSubmitting(isSubmitting);
+  };
+
+  const categories = useMemo(
+    () => Array.from(new Set(expenses.map(expense => expense.category))).sort((a, b) => a.localeCompare(b)),
+    [expenses]
+  );
+  const hasInvalidDateRange = Boolean(startDate && endDate && startDate > endDate);
+  const hasActiveFilters = Boolean(searchQuery.trim() || selectedCategory || startDate || endDate);
+
+  const visibleExpenses = useMemo(() => {
+    if (hasInvalidDateRange) return [];
+
+    const normalizedQuery = searchQuery.trim().toLowerCase();
+    const matchingExpenses = expenses.filter(expense => {
+      if (normalizedQuery && !expense.notes.toLowerCase().includes(normalizedQuery)) return false;
+      if (selectedCategory && expense.category !== selectedCategory) return false;
+
+      const expenseDate = expense.date.slice(0, 10);
+      if (startDate && expenseDate < startDate) return false;
+      if (endDate && expenseDate > endDate) return false;
+      return true;
+    });
+
+    return matchingExpenses
+      .map((expense, index) => ({ expense, index }))
+      .sort((left, right) => {
+        let comparison = 0;
+        if (sortField === 'date') {
+          comparison = left.expense.date.slice(0, 10).localeCompare(right.expense.date.slice(0, 10));
+        } else if (sortField === 'amount') {
+          comparison = left.expense.amount - right.expense.amount;
+        } else {
+          comparison = left.expense.notes.toLowerCase().localeCompare(right.expense.notes.toLowerCase());
+        }
+
+        if (comparison === 0) return left.index - right.index;
+        return sortDirection === 'asc' ? comparison : -comparison;
+      })
+      .map(({ expense }) => expense);
+  }, [endDate, expenses, hasInvalidDateRange, searchQuery, selectedCategory, sortDirection, sortField, startDate]);
+
+  const clearFilters = () => {
+    setSearchQuery('');
+    setSelectedCategory('');
+    setStartDate('');
+    setEndDate('');
   };
 
   // Calculate category totals for the chart
@@ -268,7 +320,110 @@ const Dashboard: React.FC = () => {
             <Card className="rounded-2xl shadow-lg hover:shadow-xl transition-all duration-200 overflow-hidden">
               <CardTitle className="font-bold text-lg px-6 pt-6">Recent Expenses</CardTitle>
               <CardContent className="p-6">
-                <ExpenseList onEdit={openExpenseEditor} />
+                <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="sm:col-span-2 lg:col-span-1">
+                    <label htmlFor="expense-search" className="mb-1 block text-sm font-medium text-gray-700">
+                      Search notes
+                    </label>
+                    <input
+                      id="expense-search"
+                      type="search"
+                      value={searchQuery}
+                      onChange={event => setSearchQuery(event.target.value)}
+                      placeholder="Search expense notes"
+                      className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="expense-category-filter" className="mb-1 block text-sm font-medium text-gray-700">
+                      Category
+                    </label>
+                    <select
+                      id="expense-category-filter"
+                      value={selectedCategory}
+                      onChange={event => setSelectedCategory(event.target.value as Category | '')}
+                      className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    >
+                      <option value="">All Categories</option>
+                      {categories.map(category => <option key={category} value={category}>{category}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="expense-start-date" className="mb-1 block text-sm font-medium text-gray-700">
+                      Start date
+                    </label>
+                    <input
+                      id="expense-start-date"
+                      type="date"
+                      value={startDate}
+                      onChange={event => setStartDate(event.target.value)}
+                      aria-describedby={hasInvalidDateRange ? 'expense-date-range-error' : undefined}
+                      className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="expense-end-date" className="mb-1 block text-sm font-medium text-gray-700">
+                      End date
+                    </label>
+                    <input
+                      id="expense-end-date"
+                      type="date"
+                      value={endDate}
+                      onChange={event => setEndDate(event.target.value)}
+                      aria-describedby={hasInvalidDateRange ? 'expense-date-range-error' : undefined}
+                      className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="expense-sort-field" className="mb-1 block text-sm font-medium text-gray-700">
+                      Sort by
+                    </label>
+                    <select
+                      id="expense-sort-field"
+                      value={sortField}
+                      onChange={event => setSortField(event.target.value as typeof sortField)}
+                      className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    >
+                      <option value="date">Date</option>
+                      <option value="amount">Amount</option>
+                      <option value="notes">Notes</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="expense-sort-direction" className="mb-1 block text-sm font-medium text-gray-700">
+                      Sort direction
+                    </label>
+                    <select
+                      id="expense-sort-direction"
+                      value={sortDirection}
+                      onChange={event => setSortDirection(event.target.value as typeof sortDirection)}
+                      className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    >
+                      <option value="asc">Ascending</option>
+                      <option value="desc">Descending</option>
+                    </select>
+                  </div>
+                </div>
+                {hasInvalidDateRange && (
+                  <p id="expense-date-range-error" role="alert" className="mb-4 text-sm text-red-700">
+                    Start date must be on or before end date.
+                  </p>
+                )}
+                <div className="mb-4 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={clearFilters}
+                    disabled={!hasActiveFilters}
+                    className="rounded-lg px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:text-gray-400 disabled:hover:bg-transparent"
+                  >
+                    Clear filters
+                  </button>
+                </div>
+                <ExpenseList
+                  expenses={visibleExpenses}
+                  hasExpenses={expenses.length > 0}
+                  onEdit={openExpenseEditor}
+                />
               </CardContent>
             </Card>
           ) : (

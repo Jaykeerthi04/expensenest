@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ExpenseProvider } from '../context/ExpenseContext';
 import Dashboard from './Dashboard';
@@ -17,24 +17,62 @@ const expense = {
   notes: 'Lunch'
 };
 
-const renderDashboard = async (updateResponse?: Response | Promise<Response>) => {
+const discoveryExpenses = [
+  expense,
+  {
+    _id: 'dashboard-expense-2',
+    amount: 50,
+    category: 'Travel',
+    date: '2024-09-12T00:00:00.000Z',
+    notes: 'Coffee'
+  },
+  {
+    _id: 'dashboard-expense-3',
+    amount: 200,
+    category: 'Food',
+    date: '2024-09-14T00:00:00.000Z',
+    notes: 'Groceries'
+  }
+];
+
+const renderDashboard = async (
+  updateResponse?: Response | Promise<Response>,
+  expenses = [expense]
+) => {
   localStorage.setItem('token', 'test-token');
-  vi.mocked(global.fetch)
-    .mockResolvedValueOnce(jsonResponse([expense]))
-    .mockImplementationOnce(() => Promise.resolve(updateResponse ?? jsonResponse({
-      ...expense,
-      amount: 150,
-      category: 'Travel',
-      date: '2024-09-16T00:00:00.000Z',
-      notes: 'Taxi'
-    })));
+  vi.mocked(global.fetch).mockImplementation((_input, init) => {
+    const method = init?.method ?? 'GET';
+    if (method === 'PUT') {
+      return Promise.resolve(updateResponse ?? jsonResponse({
+        ...expense,
+        amount: 150,
+        category: 'Travel',
+        date: '2024-09-16T00:00:00.000Z',
+        notes: 'Taxi'
+      }));
+    }
+    if (method === 'DELETE') return Promise.resolve(jsonResponse({ message: 'Deleted' }));
+    return Promise.resolve(jsonResponse(expenses));
+  });
 
   render(
     <ExpenseProvider>
       <Dashboard />
     </ExpenseProvider>
   );
-  await waitFor(() => expect(screen.getByText('Lunch')).toBeInTheDocument());
+  if (expenses.length > 0) {
+    await waitFor(() => expect(screen.getByText(expenses[0].notes)).toBeInTheDocument());
+  } else {
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('No expenses yet.'));
+  }
+};
+
+const getDisplayedNotes = () => Array.from(
+  screen.getByRole('table').querySelectorAll('tbody tr')
+).map(row => row.children[3].textContent);
+
+const setSelectValue = (label: string, value: string) => {
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
 };
 
 describe('Dashboard expense editing', () => {
@@ -174,5 +212,172 @@ describe('Dashboard expense editing', () => {
     expect(screen.getAllByText('₹150.00').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Travel').length).toBeGreaterThan(0);
     expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('Dashboard expense discovery', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.resetAllMocks();
+  });
+
+  it('searches notes case-insensitively and trims surrounding whitespace', async () => {
+    await renderDashboard(undefined, discoveryExpenses);
+    fireEvent.change(screen.getByLabelText('Search notes'), { target: { value: '  cOfFeE  ' } });
+
+    expect(getDisplayedNotes()).toEqual(['Coffee']);
+  });
+
+  it('filters by category and populates categories from existing expenses', async () => {
+    await renderDashboard(undefined, discoveryExpenses);
+    const categoryFilter = screen.getByLabelText('Category');
+
+    expect(within(categoryFilter).getByRole('option', { name: 'All Categories' })).toBeInTheDocument();
+    expect(within(categoryFilter).getByRole('option', { name: 'Food' })).toBeInTheDocument();
+    expect(within(categoryFilter).getByRole('option', { name: 'Travel' })).toBeInTheDocument();
+
+    fireEvent.change(categoryFilter, { target: { value: 'Food' } });
+    expect(getDisplayedNotes()).toEqual(['Lunch', 'Groceries']);
+  });
+
+  it('includes both selected date boundaries', async () => {
+    await renderDashboard(undefined, discoveryExpenses);
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2024-09-14' } });
+    fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2024-09-14' } });
+
+    expect(getDisplayedNotes()).toEqual(['Lunch', 'Groceries']);
+  });
+
+  it.each([
+    ['Start date', '2024-09-14', ['Lunch', 'Groceries']],
+    ['End date', '2024-09-12', ['Coffee']]
+  ])('supports the %s boundary independently', async (label, value, expectedNotes) => {
+    await renderDashboard(undefined, discoveryExpenses);
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+    expect(getDisplayedNotes()).toEqual(expectedNotes);
+  });
+
+  it('combines notes, category, and date filters', async () => {
+    await renderDashboard(undefined, discoveryExpenses);
+    fireEvent.change(screen.getByLabelText('Search notes'), { target: { value: 'lunch' } });
+    setSelectValue('Category', 'Food');
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2024-09-14' } });
+    fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2024-09-14' } });
+
+    expect(getDisplayedNotes()).toEqual(['Lunch']);
+  });
+
+  it.each([
+    ['Date', 'asc', ['Coffee', 'Lunch', 'Groceries']],
+    ['Date', 'desc', ['Lunch', 'Groceries', 'Coffee']],
+    ['Amount', 'asc', ['Coffee', 'Lunch', 'Groceries']],
+    ['Amount', 'desc', ['Groceries', 'Lunch', 'Coffee']],
+    ['Notes', 'asc', ['Coffee', 'Groceries', 'Lunch']],
+    ['Notes', 'desc', ['Lunch', 'Groceries', 'Coffee']]
+  ])('sorts by %s %s', async (sortField, direction, expectedNotes) => {
+    await renderDashboard(undefined, discoveryExpenses);
+    setSelectValue('Sort by', sortField.toLowerCase());
+    setSelectValue('Sort direction', direction);
+
+    expect(getDisplayedNotes()).toEqual(expectedNotes);
+  });
+
+  it('defaults to date descending without mutating or changing the expense collection', async () => {
+    await renderDashboard(undefined, discoveryExpenses);
+
+    expect(getDisplayedNotes()).toEqual(['Lunch', 'Groceries', 'Coffee']);
+    expect(screen.getByLabelText('Sort by')).toHaveValue('date');
+    expect(screen.getByLabelText('Sort direction')).toHaveValue('desc');
+  });
+
+  it('clears filters and restores all expenses', async () => {
+    await renderDashboard(undefined, discoveryExpenses);
+    fireEvent.change(screen.getByLabelText('Search notes'), { target: { value: 'no match' } });
+    expect(screen.getByRole('status')).toHaveTextContent('No expenses match your search or filters.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(getDisplayedNotes()).toEqual(['Lunch', 'Groceries', 'Coffee']);
+    expect(screen.getByLabelText('Search notes')).toHaveValue('');
+  });
+
+  it('reports an invalid date range and shows no misleading results', async () => {
+    await renderDashboard(undefined, discoveryExpenses);
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2024-09-15' } });
+    fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2024-09-13' } });
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Start date must be on or before end date.');
+    expect(screen.getByRole('status')).toHaveTextContent('No expenses match your search or filters.');
+    expect(screen.getByLabelText('Start date')).toHaveAttribute('aria-describedby', 'expense-date-range-error');
+    expect(screen.getByLabelText('End date')).toHaveAttribute('aria-describedby', 'expense-date-range-error');
+  });
+
+  it('distinguishes no expenses from a filter with no matches', async () => {
+    await renderDashboard(undefined, []);
+    expect(screen.getByRole('status')).toHaveTextContent('No expenses yet. Add your first expense!');
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+
+    cleanup();
+    vi.resetAllMocks();
+    localStorage.clear();
+    await renderDashboard(undefined, discoveryExpenses);
+    fireEvent.change(screen.getByLabelText('Search notes'), { target: { value: 'missing' } });
+    expect(screen.getByRole('status')).toHaveTextContent('No expenses match your search or filters.');
+  });
+
+  it('keeps dashboard category totals and chart data independent of list filters', async () => {
+    await renderDashboard(undefined, discoveryExpenses);
+    fireEvent.change(screen.getByLabelText('Search notes'), { target: { value: 'lunch' } });
+
+    const progressSection = screen.getByText('Category Progress').parentElement;
+    expect(progressSection).not.toBeNull();
+    expect(within(progressSection!).getByText('₹325.00')).toBeInTheDocument();
+    expect(within(progressSection!).getByText('₹50.00')).toBeInTheDocument();
+
+    const chartSection = screen.getByText('Expense Breakdown').parentElement;
+    expect(chartSection).not.toBeNull();
+    expect(within(chartSection!).getByText('Food')).toBeInTheDocument();
+    expect(within(chartSection!).getByText('Travel')).toBeInTheDocument();
+    expect(within(chartSection!).getByText('₹325.00')).toBeInTheDocument();
+    expect(within(chartSection!).getByText('₹50.00')).toBeInTheDocument();
+  });
+
+  it('edits the selected expense from the filtered list', async () => {
+    const selectedExpense = discoveryExpenses[1];
+    await renderDashboard(jsonResponse({
+      ...selectedExpense,
+      amount: 75,
+      date: '2024-09-13T00:00:00.000Z',
+      notes: 'Updated coffee'
+    }), discoveryExpenses);
+    fireEvent.change(screen.getByLabelText('Search notes'), { target: { value: 'coffee' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit expense' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Edit Expense' });
+    expect(within(dialog).getByPlaceholderText('0.00')).toHaveValue(50);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(global.fetch).toHaveBeenCalledWith(
+      expect.stringContaining(`/api/expenses/${selectedExpense._id}`),
+      expect.objectContaining({ method: 'PUT' })
+    );
+    expect(screen.getByText('Updated coffee')).toBeInTheDocument();
+  });
+
+  it('deletes the correct expense from the filtered list', async () => {
+    const selectedExpense = discoveryExpenses[1];
+    await renderDashboard(undefined, discoveryExpenses);
+    setSelectValue('Category', 'Travel');
+    const row = screen.getByRole('row', { name: /Coffee/ });
+    fireEvent.click(within(row).getByRole('button', { name: 'Delete expense' }));
+
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledWith(
+      expect.stringContaining(`/api/expenses/${selectedExpense._id}`),
+      expect.objectContaining({ method: 'DELETE' })
+    ));
+    expect(screen.getByRole('status')).toHaveTextContent('No expenses match your search or filters.');
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(screen.getByText('Lunch')).toBeInTheDocument();
   });
 });
