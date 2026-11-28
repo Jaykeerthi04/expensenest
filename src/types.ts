@@ -15,8 +15,10 @@ export interface Expense {
   notes: string;
 }
 
+export type NewExpense = Omit<Expense, 'id'>;
+
 export interface CategoryTotal {
   category: Category;
   amount: number;
   color: string;
-} 
+}

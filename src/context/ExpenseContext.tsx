@@ -1,12 +1,12 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import { Expense, Category, Budget, Period } from '../types';
-import { DEFAULT_BUDGETS } from '../constants';
+import { Expense, NewExpense, Category, Budget, Period } from '../types';
+import { CATEGORY_COLORS, DEFAULT_BUDGETS } from '../constants';
 import Toast from '../components/ui/Toast';
 import config from '../config';
 
 interface ExpenseContextType {
   expenses: Expense[];
-  addExpense: (expense: Omit<Expense, '_id' | 'createdAt' | 'updatedAt'>) => void;
+  addExpense: (expense: NewExpense) => void;
   deleteExpense: (id: string) => void;
   updateExpense: (expense: Omit<Expense, 'createdAt' | 'updatedAt'>) => void;
   clearExpenses: () => void;
@@ -22,6 +22,51 @@ interface ToastMessage {
   message: string;
   type: 'success' | 'warning' | 'error';
 }
+
+interface ExpenseApiResponse {
+  _id: string;
+  amount: number;
+  category: Category;
+  date: string;
+  notes?: string;
+}
+
+const isCategory = (value: unknown): value is Category =>
+  typeof value === 'string' && Object.prototype.hasOwnProperty.call(CATEGORY_COLORS, value);
+
+const toExpense = (value: unknown): Expense => {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    !('_id' in value) ||
+    !('amount' in value) ||
+    !('category' in value) ||
+    !('date' in value) ||
+    typeof value._id !== 'string' ||
+    typeof value.amount !== 'number' ||
+    !isCategory(value.category) ||
+    typeof value.date !== 'string' ||
+    ('notes' in value && typeof value.notes !== 'undefined' && typeof value.notes !== 'string')
+  ) {
+    throw new Error('Invalid expense response');
+  }
+
+  const apiExpense: ExpenseApiResponse = {
+    _id: value._id,
+    amount: value.amount,
+    category: value.category,
+    date: value.date,
+    notes: 'notes' in value && typeof value.notes === 'string' ? value.notes : ''
+  };
+
+  return {
+    id: apiExpense._id,
+    amount: apiExpense.amount,
+    category: apiExpense.category,
+    date: apiExpense.date ? new Date(apiExpense.date).toISOString().split('T')[0] : '',
+    notes: apiExpense.notes ?? ''
+  };
+};
 
 const ExpenseContext = createContext<ExpenseContextType | undefined>(undefined);
 
@@ -108,12 +153,11 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
           throw new Error('Failed to fetch expenses');
         }
 
-        const data = await response.json();
-        // Convert date strings to ensure they're in the right format
-        const formattedExpenses = data.map((exp: Expense) => ({
-          ...exp,
-          date: exp.date ? new Date(exp.date).toISOString().split('T')[0] : ''
-        }));
+        const data: unknown = await response.json();
+        if (!Array.isArray(data)) {
+          throw new Error('Invalid expenses response');
+        }
+        const formattedExpenses = data.map(toExpense);
         setExpenses(formattedExpenses);
       } catch (error) {
         console.error('Error fetching expenses:', error);
@@ -162,7 +206,7 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
     }
   };
 
-  const addExpense = async (expenseData: Omit<Expense, '_id' | 'createdAt' | 'updatedAt'>) => {
+  const addExpense = async (expenseData: NewExpense) => {
     try {
       // Client-side validation before API call
       if (!expenseData.amount || expenseData.amount <= 0) {
@@ -212,12 +256,8 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
         throw new Error(error.message || 'Failed to add expense');
       }
 
-      const newExpense = await response.json();
-      // Format the date from the server response
-      const formattedExpense = {
-        ...newExpense,
-        date: newExpense.date ? new Date(newExpense.date).toISOString().split('T')[0] : ''
-      };
+      const newExpense: unknown = await response.json();
+      const formattedExpense = toExpense(newExpense);
       
       setExpenses(prevExpenses => [...prevExpenses, formattedExpense]);
       checkBudgetExceeded(formattedExpense);
@@ -258,7 +298,7 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
         throw new Error(error.message || 'Failed to delete expense');
       }
 
-      setExpenses(prevExpenses => prevExpenses.filter(expense => expense._id !== id));
+      setExpenses(prevExpenses => prevExpenses.filter(expense => expense.id !== id));
       setToast({
         message: 'Expense deleted successfully',
         type: 'success'
@@ -278,7 +318,7 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
       if (!token) return;
 
       // Delete all user's expenses
-      const expenseIds = expenses.map(exp => exp._id);
+      const expenseIds = expenses.map(exp => exp.id);
       for (const id of expenseIds) {
         await fetch(`${config.API_URL}/api/expenses/${id}`, {
           method: 'DELETE',
@@ -297,7 +337,7 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
     }
   };
 
-  const updateExpense = async (updatedExpense: Omit<Expense, 'createdAt' | 'updatedAt'>) => {
+  const updateExpense = async (updatedExpense: Expense) => {
     try {
       const token = localStorage.getItem('token');
       if (!token) {
@@ -308,7 +348,7 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
         return;
       }
 
-      const response = await fetch(`${config.API_URL}/api/expenses/${updatedExpense._id}`, {
+      const response = await fetch(`${config.API_URL}/api/expenses/${updatedExpense.id}`, {
         method: 'PUT',
         headers: {
           'Authorization': `Bearer ${token}`,
@@ -322,16 +362,12 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
         throw new Error(error.message || 'Failed to update expense');
       }
 
-      const serverExpense = await response.json();
-      // Format the date from the server response
-      const formattedExpense = {
-        ...serverExpense,
-        date: serverExpense.date ? new Date(serverExpense.date).toISOString().split('T')[0] : ''
-      };
+      const serverExpense: unknown = await response.json();
+      const formattedExpense = toExpense(serverExpense);
 
       setExpenses(currentExpenses => 
         currentExpenses.map(expense => 
-          expense._id === formattedExpense._id ? formattedExpense : expense
+          expense.id === formattedExpense.id ? formattedExpense : expense
         )
       );
       setToast({

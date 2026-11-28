@@ -1,7 +1,12 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { ExpenseProvider, useExpenses } from '../context/ExpenseContext';
-import React from 'react';
+
+const jsonResponse = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' }
+  });
 
 // Mock the config
 vi.mock('../config', () => ({
@@ -18,9 +23,9 @@ const TestComponent = () => {
       <div data-testid="loading">{isLoading ? 'loading' : 'loaded'}</div>
       <div data-testid="expense-count">{expenses.length}</div>
       {expenses.map(exp => (
-        <div key={exp._id} data-testid={`expense-${exp._id}`}>
+        <div key={exp.id} data-testid={`expense-${exp.id}`}>
           {exp.amount} - {exp.category}
-          <button onClick={() => deleteExpense(exp._id)}>Delete</button>
+          <button onClick={() => deleteExpense(exp.id)}>Delete</button>
         </div>
       ))}
       <button
@@ -73,10 +78,7 @@ describe('ExpenseContext', () => {
     ];
 
     localStorage.setItem('token', 'test-token');
-    (global.fetch as unknown as jest.Mock<typeof fetch>).mockResolvedValueOnce({
-      ok: true,
-      json: async () => mockExpenses
-    });
+    vi.mocked(global.fetch).mockResolvedValueOnce(jsonResponse(mockExpenses));
 
     render(
       <ExpenseProvider>
@@ -91,6 +93,7 @@ describe('ExpenseContext', () => {
     await waitFor(() => {
       expect(screen.getByTestId('expense-count')).toHaveTextContent('1');
     });
+    expect(screen.getByTestId('expense-1')).toHaveTextContent('100 - Food');
 
     expect(screen.getByTestId('loading')).toHaveTextContent('loaded');
     expect(global.fetch).toHaveBeenCalledWith(
@@ -130,15 +133,9 @@ describe('ExpenseContext', () => {
     };
 
     localStorage.setItem('token', 'test-token');
-    (global.fetch as unknown as jest.Mock<typeof fetch>)
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => []
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => newExpense
-      });
+    vi.mocked(global.fetch)
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse(newExpense, 201));
 
     render(
       <ExpenseProvider>
@@ -162,10 +159,7 @@ describe('ExpenseContext', () => {
 
   it('should reject adding expense with negative amount before API call', async () => {
     localStorage.setItem('token', 'test-token');
-    (global.fetch as unknown as jest.Mock<typeof fetch>).mockResolvedValueOnce({
-      ok: true,
-      json: async () => []
-    });
+    vi.mocked(global.fetch).mockResolvedValueOnce(jsonResponse([]));
 
     render(
       <ExpenseProvider>
@@ -202,15 +196,9 @@ describe('ExpenseContext', () => {
     ];
 
     localStorage.setItem('token', 'test-token');
-    (global.fetch as unknown as jest.Mock<typeof fetch>)
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => mockExpenses
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ message: 'Deleted' })
-      });
+    vi.mocked(global.fetch)
+      .mockResolvedValueOnce(jsonResponse(mockExpenses))
+      .mockResolvedValueOnce(jsonResponse({ message: 'Deleted' }));
 
     render(
       <ExpenseProvider>
@@ -239,11 +227,7 @@ describe('ExpenseContext', () => {
 
   it('should handle API error on fetch without corrupting state', async () => {
     localStorage.setItem('token', 'test-token');
-    (global.fetch as unknown as jest.Mock<typeof fetch>).mockResolvedValueOnce({
-      ok: false,
-      status: 500,
-      json: async () => ({ message: 'Server error' })
-    });
+    vi.mocked(global.fetch).mockResolvedValueOnce(jsonResponse({ message: 'Server error' }, 500));
 
     render(
       <ExpenseProvider>
@@ -261,7 +245,7 @@ describe('ExpenseContext', () => {
 
   it('should handle network error on fetch', async () => {
     localStorage.setItem('token', 'test-token');
-    (global.fetch as unknown as jest.Mock<typeof fetch>).mockRejectedValueOnce(new Error('Network error'));
+    vi.mocked(global.fetch).mockRejectedValueOnce(new Error('Network error'));
 
     render(
       <ExpenseProvider>

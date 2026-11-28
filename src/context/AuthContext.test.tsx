@@ -4,6 +4,12 @@ import { AuthProvider, useAuth } from '../context/AuthContext';
 import React from 'react';
 import { BrowserRouter } from 'react-router-dom';
 
+const jsonResponse = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' }
+  });
+
 // Mock the config
 vi.mock('../config', () => ({
   default: {
@@ -128,10 +134,7 @@ describe('AuthContext', () => {
       user: { id: '123', email: 'test@example.com', username: 'testuser' }
     };
 
-    (global.fetch as unknown as jest.Mock<typeof fetch>).mockResolvedValueOnce({
-      ok: true,
-      json: async () => mockResponse
-    });
+    vi.mocked(global.fetch).mockResolvedValueOnce(jsonResponse(mockResponse));
 
     render(
       <BrowserRouter>
@@ -157,11 +160,7 @@ describe('AuthContext', () => {
       message: 'Invalid email or password'
     };
 
-    (global.fetch as unknown as jest.Mock<typeof fetch>).mockResolvedValueOnce({
-      ok: false,
-      status: 401,
-      json: async () => errorResponse
-    });
+    vi.mocked(global.fetch).mockResolvedValueOnce(jsonResponse(errorResponse, 401));
 
     render(
       <BrowserRouter>
@@ -189,10 +188,7 @@ describe('AuthContext', () => {
       user: { id: '456', email: 'newuser@example.com', username: 'newuser' }
     };
 
-    (global.fetch as unknown as jest.Mock<typeof fetch>).mockResolvedValueOnce({
-      ok: true,
-      json: async () => mockResponse
-    });
+    vi.mocked(global.fetch).mockResolvedValueOnce(jsonResponse(mockResponse));
 
     render(
       <BrowserRouter>
@@ -218,11 +214,7 @@ describe('AuthContext', () => {
       message: 'User already exists'
     };
 
-    (global.fetch as unknown as jest.Mock<typeof fetch>).mockResolvedValueOnce({
-      ok: false,
-      status: 400,
-      json: async () => errorResponse
-    });
+    vi.mocked(global.fetch).mockResolvedValueOnce(jsonResponse(errorResponse, 400));
 
     render(
       <BrowserRouter>
@@ -271,7 +263,7 @@ describe('AuthContext', () => {
   });
 
   it('should handle network error on login', async () => {
-    (global.fetch as unknown as jest.Mock<typeof fetch>).mockRejectedValueOnce(new Error('Network error'));
+    vi.mocked(global.fetch).mockRejectedValueOnce(new Error('Network error'));
 
     render(
       <BrowserRouter>

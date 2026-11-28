@@ -14,7 +14,7 @@ const ExpenseChart: React.FC<ExpenseChartProps> = ({ data }) => {
     x: number;
     y: number;
   } | null>(null);
-  const hoverTimeoutRef = useRef<number | null>(null);
+  const hoverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   
   // Format currency
   const formatAmount = (amount: number) => {
@@ -32,73 +32,6 @@ const ExpenseChart: React.FC<ExpenseChartProps> = ({ data }) => {
       maximumFractionDigits: 1,
     }).format(amount / total);
   };
-
-  const setHoveredSegmentWithDebounce = useCallback((segment: typeof hoveredSegment) => {
-    if (hoverTimeoutRef.current) {
-      clearTimeout(hoverTimeoutRef.current);
-    }
-    hoverTimeoutRef.current = setTimeout(() => {
-      setHoveredSegment(segment);
-      if (segment) {
-        drawChart(segment.category);
-      } else {
-        drawChart();
-      }
-    }, 50); // Small delay to prevent rapid state changes
-  }, []);
-
-  const handleCanvasMouseMove = useCallback((event: React.MouseEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const rect = canvas.getBoundingClientRect();
-    const x = (event.clientX - rect.left) * (canvas.width / rect.width);
-    const y = (event.clientY - rect.top) * (canvas.height / rect.height);
-
-    const centerX = canvas.width / 2;
-    const centerY = canvas.height / 2;
-    const radius = Math.min(centerX, centerY) * 0.8;
-    const innerRadius = radius * 0.6;
-
-    // Calculate distance from center
-    const distance = Math.sqrt(Math.pow(x - centerX, 2) + Math.pow(y - centerY, 2));
-    
-    // Only process hover if it's within the donut chart area
-    if (distance > innerRadius && distance < radius) {
-      // Calculate angle of hover relative to center
-      const angle = Math.atan2(y - centerY, x - centerX);
-      let angleInDegrees = (angle * 180) / Math.PI + 90;
-      if (angleInDegrees < 0) angleInDegrees += 360;
-
-      // Find which segment is being hovered
-      const total = data.reduce((sum, item) => sum + item.amount, 0);
-      let currentAngle = 0;
-
-      for (const item of data) {
-        const segmentAngle = (item.amount / total) * 360;
-        if (angleInDegrees >= currentAngle && angleInDegrees <= currentAngle + segmentAngle) {
-          const tooltipX = event.clientX;
-          const tooltipY = event.clientY - 60;
-
-          setHoveredSegmentWithDebounce({
-            category: item.category,
-            amount: item.amount,
-            percentage: item.amount / total,
-            x: tooltipX,
-            y: tooltipY
-          });
-          return;
-        }
-        currentAngle += segmentAngle;
-      }
-    } else {
-      setHoveredSegmentWithDebounce(null);
-    }
-  }, [data, setHoveredSegmentWithDebounce]);
-
-  const handleCanvasMouseLeave = useCallback(() => {
-    setHoveredSegmentWithDebounce(null);
-  }, [setHoveredSegmentWithDebounce]);
 
   const drawChart = useCallback((highlightedCategory?: string) => {
     const canvas = canvasRef.current;
@@ -167,7 +100,74 @@ const ExpenseChart: React.FC<ExpenseChartProps> = ({ data }) => {
     ctx.fillStyle = 'white';
     ctx.fill();
   }, [data]);
-  
+
+  const setHoveredSegmentWithDebounce = useCallback((segment: typeof hoveredSegment) => {
+    if (hoverTimeoutRef.current) {
+      clearTimeout(hoverTimeoutRef.current);
+    }
+    hoverTimeoutRef.current = setTimeout(() => {
+      setHoveredSegment(segment);
+      if (segment) {
+        drawChart(segment.category);
+      } else {
+        drawChart();
+      }
+    }, 50); // Small delay to prevent rapid state changes
+  }, [drawChart]);
+
+  const handleCanvasMouseMove = useCallback((event: React.MouseEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const rect = canvas.getBoundingClientRect();
+    const x = (event.clientX - rect.left) * (canvas.width / rect.width);
+    const y = (event.clientY - rect.top) * (canvas.height / rect.height);
+
+    const centerX = canvas.width / 2;
+    const centerY = canvas.height / 2;
+    const radius = Math.min(centerX, centerY) * 0.8;
+    const innerRadius = radius * 0.6;
+
+    // Calculate distance from center
+    const distance = Math.sqrt(Math.pow(x - centerX, 2) + Math.pow(y - centerY, 2));
+
+    // Only process hover if it's within the donut chart area
+    if (distance > innerRadius && distance < radius) {
+      // Calculate angle of hover relative to center
+      const angle = Math.atan2(y - centerY, x - centerX);
+      let angleInDegrees = (angle * 180) / Math.PI + 90;
+      if (angleInDegrees < 0) angleInDegrees += 360;
+
+      // Find which segment is being hovered
+      const total = data.reduce((sum, item) => sum + item.amount, 0);
+      let currentAngle = 0;
+
+      for (const item of data) {
+        const segmentAngle = (item.amount / total) * 360;
+        if (angleInDegrees >= currentAngle && angleInDegrees <= currentAngle + segmentAngle) {
+          const tooltipX = event.clientX;
+          const tooltipY = event.clientY - 60;
+
+          setHoveredSegmentWithDebounce({
+            category: item.category,
+            amount: item.amount,
+            percentage: item.amount / total,
+            x: tooltipX,
+            y: tooltipY
+          });
+          return;
+        }
+        currentAngle += segmentAngle;
+      }
+    } else {
+      setHoveredSegmentWithDebounce(null);
+    }
+  }, [data, setHoveredSegmentWithDebounce]);
+
+  const handleCanvasMouseLeave = useCallback(() => {
+    setHoveredSegmentWithDebounce(null);
+  }, [setHoveredSegmentWithDebounce]);
+
   useEffect(() => {
     drawChart();
   }, [data, drawChart]);
