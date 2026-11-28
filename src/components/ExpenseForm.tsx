@@ -14,14 +14,16 @@ const ExpenseForm: React.FC = () => {
   const [notes, setNotes] = useState<string>('');
   const [error, setError] = useState<string>('');
   const [showSuccess, setShowSuccess] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const categoryOptions = Object.keys(CATEGORY_COLORS).map(cat => ({
     value: cat,
     label: cat
   }));
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     
     // Validate input
     if (!amount || isNaN(Number(amount)) || Number(amount) <= 0) {
@@ -32,22 +34,26 @@ const ExpenseForm: React.FC = () => {
     // Clear error if any
     setError('');
     
-    // Add expense
-    addExpense({
-      amount: Number(amount),
-      category: category as Category,
-      date,
-      notes
-    });
-    
-    // Show success message
-    setShowSuccess(true);
-    setTimeout(() => setShowSuccess(false), 3000);
-    
-    // Reset form
-    setAmount('');
-    setCategory('Housing');
-    setNotes('');
+    setIsSubmitting(true);
+    try {
+      const succeeded = await addExpense({
+        amount: Number(amount),
+        category: category as Category,
+        date,
+        notes
+      });
+
+      if (!succeeded) return;
+
+      setShowSuccess(true);
+      setTimeout(() => setShowSuccess(false), 3000);
+
+      setAmount('');
+      setCategory('Housing');
+      setNotes('');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -178,9 +184,10 @@ const ExpenseForm: React.FC = () => {
           type="submit" 
           variant="primary" 
           fullWidth
+          disabled={isSubmitting}
           className="mt-6 shadow-lg hover:scale-105 transition-all duration-200"
         >
-          Add Expense
+          {isSubmitting ? 'Adding Expense...' : 'Add Expense'}
         </Button>
       </motion.div>
     </motion.form>

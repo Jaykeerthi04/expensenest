@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ExpenseProvider, useExpenses } from '../context/ExpenseContext';
+import ExpenseForm from '../components/ExpenseForm';
 
 const jsonResponse = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
@@ -17,11 +18,16 @@ vi.mock('../config', () => ({
 
 // Component to test the hook
 const TestComponent = () => {
-  const { expenses, addExpense, deleteExpense, isLoading } = useExpenses();
+  const { expenses, budgets, addExpense, deleteExpense, clearExpenses, isLoading, isClearing } = useExpenses();
   return (
     <div>
       <div data-testid="loading">{isLoading ? 'loading' : 'loaded'}</div>
       <div data-testid="expense-count">{expenses.length}</div>
+      {budgets.map(budget => (
+        <div key={budget.category} data-testid={`budget-${budget.category}`}>
+          {budget.spent}:{budget.limit}
+        </div>
+      ))}
       {expenses.map(exp => (
         <div key={exp.id} data-testid={`expense-${exp.id}`}>
           {exp.amount} - {exp.category}
@@ -51,6 +57,9 @@ const TestComponent = () => {
         }}
       >
         Add Invalid Expense
+      </button>
+      <button onClick={() => clearExpenses()} disabled={isClearing}>
+        {isClearing ? 'Clearing' : 'Clear Expenses'}
       </button>
     </div>
   );
@@ -157,6 +166,69 @@ describe('ExpenseContext', () => {
     expect(screen.getByTestId('expense-new-123')).toHaveTextContent('100 - Food');
   });
 
+  it('shows expense creation success only after the backend succeeds', async () => {
+    localStorage.setItem('token', 'test-token');
+    vi.mocked(global.fetch)
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse({
+        _id: 'created-1',
+        amount: 100,
+        category: 'Food',
+        date: '2024-09-14',
+        notes: 'Test'
+      }, 201));
+
+    render(
+      <ExpenseProvider>
+        <ExpenseForm />
+      </ExpenseProvider>
+    );
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(1));
+
+    fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '100' } });
+    fireEvent.change(screen.getByPlaceholderText('Add notes about this expense'), { target: { value: 'Test' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Expense' }));
+
+    expect(await screen.findByText('Expense added successfully!')).toBeInTheDocument();
+  });
+
+  it('does not add an expense or show success when creation is rejected', async () => {
+    localStorage.setItem('token', 'test-token');
+    vi.mocked(global.fetch)
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse({ message: 'Expense was rejected' }, 400));
+
+    render(
+      <ExpenseProvider>
+        <TestComponent />
+      </ExpenseProvider>
+    );
+    await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('loaded'));
+    screen.getByText('Add Expense').click();
+
+    expect(await screen.findByText('Expense was rejected')).toBeInTheDocument();
+    expect(screen.getByTestId('expense-count')).toHaveTextContent('0');
+    expect(screen.queryByTestId('expense-new-123')).not.toBeInTheDocument();
+  });
+
+  it('does not add an expense or show success when creation has a network error', async () => {
+    localStorage.setItem('token', 'test-token');
+    vi.mocked(global.fetch)
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockRejectedValueOnce(new Error('Network unavailable'));
+
+    render(
+      <ExpenseProvider>
+        <TestComponent />
+      </ExpenseProvider>
+    );
+    await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('loaded'));
+    screen.getByText('Add Expense').click();
+
+    expect(await screen.findByText('Network unavailable')).toBeInTheDocument();
+    expect(screen.getByTestId('expense-count')).toHaveTextContent('0');
+  });
+
   it('should reject adding expense with negative amount before API call', async () => {
     localStorage.setItem('token', 'test-token');
     vi.mocked(global.fetch).mockResolvedValueOnce(jsonResponse([]));
@@ -223,6 +295,86 @@ describe('ExpenseContext', () => {
         method: 'DELETE'
       })
     );
+  });
+
+  it('clears all expenses when every delete request succeeds', async () => {
+    const mockExpenses = [
+      { _id: '1', amount: 100, category: 'Food', date: '2024-09-14', notes: 'Lunch' },
+      { _id: '2', amount: 50, category: 'Travel', date: '2024-09-15', notes: 'Bus' }
+    ];
+    localStorage.setItem('token', 'test-token');
+    vi.mocked(global.fetch)
+      .mockResolvedValueOnce(jsonResponse(mockExpenses))
+      .mockResolvedValueOnce(jsonResponse({ message: 'Deleted' }))
+      .mockResolvedValueOnce(jsonResponse({ message: 'Deleted' }));
+
+    render(
+      <ExpenseProvider>
+        <TestComponent />
+      </ExpenseProvider>
+    );
+    await waitFor(() => expect(screen.getByTestId('expense-count')).toHaveTextContent('2'));
+    screen.getByText('Clear Expenses').click();
+
+    await waitFor(() => expect(screen.getByTestId('expense-count')).toHaveTextContent('0'));
+    expect(await screen.findByText('All expenses and budget settings were cleared successfully')).toBeInTheDocument();
+    expect(global.fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps failed deletions visible when one deletion receives a non-2xx response', async () => {
+    const mockExpenses = [
+      { _id: '1', amount: 100, category: 'Food', date: '2024-09-14', notes: 'Lunch' },
+      { _id: '2', amount: 50, category: 'Travel', date: '2024-09-15', notes: 'Bus' }
+    ];
+    localStorage.setItem('token', 'test-token');
+    localStorage.setItem('budgets', JSON.stringify([
+      { category: 'Food', limit: 900, spent: 0 },
+      { category: 'Travel', limit: 500, spent: 0 }
+    ]));
+    vi.mocked(global.fetch)
+      .mockResolvedValueOnce(jsonResponse(mockExpenses))
+      .mockResolvedValueOnce(jsonResponse({ message: 'Deleted' }))
+      .mockResolvedValueOnce(jsonResponse({ message: 'Delete failed' }, 500));
+
+    render(
+      <ExpenseProvider>
+        <TestComponent />
+      </ExpenseProvider>
+    );
+    await waitFor(() => expect(screen.getByTestId('expense-count')).toHaveTextContent('2'));
+    screen.getByText('Clear Expenses').click();
+
+    await waitFor(() => expect(screen.getByTestId('expense-count')).toHaveTextContent('1'));
+    expect(screen.getByTestId('expense-2')).toBeInTheDocument();
+    expect(screen.queryByTestId('expense-1')).not.toBeInTheDocument();
+    expect(screen.getByTestId('budget-Food')).toHaveTextContent('0:900');
+    expect(screen.getByTestId('budget-Travel')).toHaveTextContent('50:500');
+    expect(await screen.findByText(/Could not delete 1 expense/)).toBeInTheDocument();
+  });
+
+  it('keeps the expense visible when a delete request has a network error', async () => {
+    const mockExpenses = [
+      { _id: '1', amount: 100, category: 'Food', date: '2024-09-14', notes: 'Lunch' },
+      { _id: '2', amount: 50, category: 'Travel', date: '2024-09-15', notes: 'Bus' }
+    ];
+    localStorage.setItem('token', 'test-token');
+    vi.mocked(global.fetch)
+      .mockResolvedValueOnce(jsonResponse(mockExpenses))
+      .mockResolvedValueOnce(jsonResponse({ message: 'Deleted' }))
+      .mockRejectedValueOnce(new Error('Network unavailable'));
+
+    render(
+      <ExpenseProvider>
+        <TestComponent />
+      </ExpenseProvider>
+    );
+    await waitFor(() => expect(screen.getByTestId('expense-count')).toHaveTextContent('2'));
+    screen.getByText('Clear Expenses').click();
+
+    await waitFor(() => expect(screen.getByTestId('expense-count')).toHaveTextContent('1'));
+    expect(screen.getByTestId('expense-2')).toBeInTheDocument();
+    expect(await screen.findByText(/Could not delete 1 expense/)).toBeInTheDocument();
+    expect(global.fetch).toHaveBeenCalledTimes(3);
   });
 
   it('should handle API error on fetch without corrupting state', async () => {

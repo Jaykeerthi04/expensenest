@@ -6,16 +6,17 @@ import config from '../config';
 
 interface ExpenseContextType {
   expenses: Expense[];
-  addExpense: (expense: NewExpense) => void;
+  addExpense: (expense: NewExpense) => Promise<boolean>;
   deleteExpense: (id: string) => void;
   updateExpense: (expense: Omit<Expense, 'createdAt' | 'updatedAt'>) => void;
-  clearExpenses: () => void;
+  clearExpenses: () => Promise<boolean>;
   totalExpenses: number;
   selectedPeriod: Period;
   setSelectedPeriod: (period: Period) => void;
   budgets: Budget[];
   setBudgets: React.Dispatch<React.SetStateAction<Budget[]>>;
   isLoading: boolean;
+  isClearing: boolean;
 }
 
 interface ToastMessage {
@@ -87,6 +88,8 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
   const [selectedPeriod, setSelectedPeriod] = useState<Period>('Monthly');
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isClearing, setIsClearing] = useState(false);
+  const clearingRef = React.useRef(false);
   
   // Calculate spent amounts for each category based on current expenses
   const calculateSpentAmounts = (currentExpenses: Expense[], budgetLimits: Budget[]) => {
@@ -206,7 +209,7 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
     }
   };
 
-  const addExpense = async (expenseData: NewExpense) => {
+  const addExpense = async (expenseData: NewExpense): Promise<boolean> => {
     try {
       // Client-side validation before API call
       if (!expenseData.amount || expenseData.amount <= 0) {
@@ -214,7 +217,7 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
           message: 'Amount must be greater than 0',
           type: 'error'
         });
-        return;
+        return false;
       }
 
       if (!expenseData.category || expenseData.category.trim() === '') {
@@ -222,7 +225,7 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
           message: 'Category is required',
           type: 'error'
         });
-        return;
+        return false;
       }
 
       if (!expenseData.date || expenseData.date.trim() === '') {
@@ -230,7 +233,7 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
           message: 'Date is required',
           type: 'error'
         });
-        return;
+        return false;
       }
 
       const token = localStorage.getItem('token');
@@ -239,7 +242,7 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
           message: 'Please log in to add expenses',
           type: 'error'
         });
-        return;
+        return false;
       }
 
       const response = await fetch(`${config.API_URL}/api/expenses`, {
@@ -265,12 +268,14 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
         message: 'Expense added successfully',
         type: 'success'
       });
+      return true;
     } catch (error) {
       console.error('Error adding expense:', error);
       setToast({
-        message: error instanceof Error ? error.message : 'Failed to add expense',
+        message: error instanceof Error ? error.message : 'Could not add expense. Please try again.',
         type: 'error'
       });
+      return false;
     }
   };
 
@@ -312,28 +317,70 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
     }
   };
 
-  const clearExpenses = async () => {
-    try {
-      const token = localStorage.getItem('token');
-      if (!token) return;
+  const clearExpenses = async (): Promise<boolean> => {
+    if (clearingRef.current) return false;
 
-      // Delete all user's expenses
-      const expenseIds = expenses.map(exp => exp.id);
-      for (const id of expenseIds) {
-        await fetch(`${config.API_URL}/api/expenses/${id}`, {
-          method: 'DELETE',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/json'
+    const token = localStorage.getItem('token');
+    if (!token) {
+      setToast({
+        message: 'Please log in to clear expenses',
+        type: 'error'
+      });
+      return false;
+    }
+
+    clearingRef.current = true;
+    setIsClearing(true);
+
+    const deletedIds = new Set<string>();
+    const failedIds: string[] = [];
+
+    try {
+      for (const expense of expenses) {
+        try {
+          const response = await fetch(`${config.API_URL}/api/expenses/${expense.id}`, {
+            method: 'DELETE',
+            headers: {
+              'Authorization': `Bearer ${token}`,
+              'Content-Type': 'application/json'
+            }
+          });
+
+          if (!response.ok) {
+            failedIds.push(expense.id);
+            console.error(`Failed to delete expense ${expense.id}: HTTP ${response.status}`);
+            continue;
           }
-        });
+
+          deletedIds.add(expense.id);
+        } catch (error) {
+          failedIds.push(expense.id);
+          console.error(`Network error deleting expense ${expense.id}:`, error);
+        }
       }
 
-      setExpenses([]);
+      const remainingExpenses = expenses.filter(expense => !deletedIds.has(expense.id));
+      setExpenses(remainingExpenses);
+
+      if (failedIds.length > 0) {
+        setBudgets(currentBudgets => calculateSpentAmounts(remainingExpenses, currentBudgets));
+        setToast({
+          message: `Could not delete ${failedIds.length} expense${failedIds.length === 1 ? '' : 's'}. Successfully deleted expenses were removed; remaining expenses are still shown. Please try again.`,
+          type: 'error'
+        });
+        return false;
+      }
+
       setBudgets(DEFAULT_BUDGETS.map(budget => ({ ...budget, spent: 0 })));
       localStorage.removeItem('budgets');
-    } catch (error) {
-      console.error('Error clearing expenses:', error);
+      setToast({
+        message: 'All expenses and budget settings were cleared successfully',
+        type: 'success'
+      });
+      return true;
+    } finally {
+      clearingRef.current = false;
+      setIsClearing(false);
     }
   };
 
@@ -398,6 +445,7 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
       budgets,
       setBudgets,
       isLoading,
+      isClearing,
     }}>
       {children}
       {toast && (

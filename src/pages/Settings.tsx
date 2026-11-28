@@ -9,10 +9,11 @@ import { CATEGORY_COLORS } from '../constants';
 import { useNavigate } from 'react-router-dom';
 
 const Settings: React.FC = () => {
-  const { budgets: contextBudgets, expenses, setBudgets: setContextBudgets, clearExpenses } = useExpenses();
+  const { budgets: contextBudgets, expenses, setBudgets: setContextBudgets, clearExpenses, isClearing } = useExpenses();
   const [budgets, setBudgets] = useState<Budget[]>(contextBudgets);
   const [successMessage, setSuccessMessage] = useState<string>('');
   const [showConfirmation, setShowConfirmation] = useState(false);
+  const [clearError, setClearError] = useState('');
   const navigate = useNavigate();
 
   const handleBudgetChange = (category: Category, limit: number) => {
@@ -29,14 +30,15 @@ const Settings: React.FC = () => {
     setTimeout(() => setSuccessMessage(''), 3000);
   };
 
-  const handleClearAllData = () => {
+  const handleClearAllData = async () => {
     if (!showConfirmation) {
       setShowConfirmation(true);
       return;
     }
 
-    try {
-      clearExpenses();
+    setClearError('');
+    const succeeded = await clearExpenses();
+    if (succeeded) {
       setSuccessMessage('All data cleared successfully!');
       setShowConfirmation(false);
       setTimeout(() => {
@@ -44,10 +46,8 @@ const Settings: React.FC = () => {
         // Redirect to dashboard after clearing data
         navigate('/dashboard');
       }, 2000);
-    } catch (error) {
-      console.error('Error clearing data:', error);
-      setSuccessMessage('Failed to clear data. Please try again.');
-      setTimeout(() => setSuccessMessage(''), 3000);
+    } else {
+      setClearError('Some expenses could not be deleted. Successfully deleted expenses are removed; remaining expenses are still listed.');
     }
   };
 
@@ -309,19 +309,23 @@ const Settings: React.FC = () => {
                   <p className="text-sm text-gray-700 mb-4">
                     <span className="font-semibold text-red-600">Warning:</span> This action cannot be undone. All your expenses and budget settings will be permanently deleted.
                   </p>
+                  {clearError && (
+                    <p role="alert" className="text-sm text-red-700 mb-4">{clearError}</p>
+                  )}
                   <motion.div
                     whileHover={{ scale: 1.02 }}
                     whileTap={{ scale: 0.98 }}
                   >
                     <Button
                       onClick={handleClearAllData}
+                      disabled={isClearing}
                       className={`transition-all duration-200 ${
                         showConfirmation
                           ? 'bg-red-600 hover:bg-red-700 text-white shadow-lg'
                           : 'border-2 border-red-500 text-red-600 hover:bg-red-100'
                       }`}
                     >
-                      {showConfirmation ? '⚠️ Click again to confirm' : 'Clear All Data'}
+                      {isClearing ? 'Clearing Data...' : showConfirmation ? '⚠️ Click again to confirm' : 'Clear All Data'}
                     </Button>
                   </motion.div>
                 </div>
