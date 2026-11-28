@@ -1,9 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useExpenses } from '../context/ExpenseContext';
-import { CategoryTotal, Category } from '../types';
+import { CategoryTotal, Category, Expense } from '../types';
 import { CATEGORY_COLORS } from '../constants';
+import { X } from 'lucide-react';
 import Card, { CardTitle, CardContent } from '../components/ui/Card';
 import ExpenseChart from '../components/ExpenseChart';
+import ExpenseForm from '../components/ExpenseForm';
 import ExpenseList from '../components/ExpenseList';
 import BudgetTracker from '../components/BudgetTracker';
 import PeriodSelector from '../components/PeriodSelector';
@@ -11,6 +13,100 @@ import PeriodSelector from '../components/PeriodSelector';
 const Dashboard: React.FC = () => {
   const { expenses, totalExpenses, budgets } = useExpenses();
   const [activeTab, setActiveTab] = useState<'expenses' | 'budgets'>('expenses');
+  const [expenseToEdit, setExpenseToEdit] = useState<Expense | null>(null);
+  const [isEditSubmitting, setIsEditSubmitting] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const editTriggerRef = useRef<HTMLElement | null>(null);
+  const dialogWasOpenRef = useRef(false);
+  const isEditSubmittingRef = useRef(false);
+
+  useEffect(() => {
+    if (!expenseToEdit) {
+      if (dialogWasOpenRef.current) {
+        dialogWasOpenRef.current = false;
+        editTriggerRef.current?.focus();
+      }
+      return;
+    }
+
+    dialogWasOpenRef.current = true;
+    dialogRef.current?.focus();
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !isEditSubmittingRef.current) {
+        setExpenseToEdit(null);
+        return;
+      }
+
+      if (event.key === 'Tab') {
+        const dialog = dialogRef.current;
+        if (!dialog) return;
+
+        const focusableElements = Array.from(
+          dialog.querySelectorAll<HTMLElement>(
+            'a[href], area[href], button, input, select, textarea, iframe, object, embed, [contenteditable="true"], [tabindex]'
+          )
+        ).filter(element => {
+          if (element.tabIndex < 0 || element.matches(':disabled')) {
+            return false;
+          }
+
+          let ancestor: HTMLElement | null = element;
+          while (ancestor && dialog.contains(ancestor)) {
+            if (
+              ancestor.hidden ||
+              ancestor.hasAttribute('inert') ||
+              ancestor.getAttribute('aria-hidden') === 'true'
+            ) {
+              return false;
+            }
+
+            const styles = window.getComputedStyle(ancestor);
+            if (styles.display === 'none' || styles.visibility === 'hidden' || styles.visibility === 'collapse') {
+              return false;
+            }
+            ancestor = ancestor.parentElement;
+          }
+
+          return true;
+        });
+        if (focusableElements.length === 0) {
+          event.preventDefault();
+          dialog.focus();
+          return;
+        }
+
+        const firstElement = focusableElements[0];
+        const lastElement = focusableElements[focusableElements.length - 1];
+        if (event.shiftKey && (document.activeElement === firstElement || !dialog.contains(document.activeElement))) {
+          event.preventDefault();
+          lastElement.focus();
+        } else if (!event.shiftKey && (document.activeElement === lastElement || !dialog.contains(document.activeElement))) {
+          event.preventDefault();
+          firstElement.focus();
+        }
+      }
+    };
+
+    document.addEventListener('keydown', handleEscape);
+    return () => document.removeEventListener('keydown', handleEscape);
+  }, [expenseToEdit]);
+
+  const openExpenseEditor = (expense: Expense, trigger: HTMLButtonElement) => {
+    editTriggerRef.current = trigger;
+    setExpenseToEdit(expense);
+  };
+
+  const closeExpenseEditor = () => {
+    if (!isEditSubmittingRef.current) {
+      setExpenseToEdit(null);
+    }
+  };
+
+  const handleEditSubmittingChange = (isSubmitting: boolean) => {
+    isEditSubmittingRef.current = isSubmitting;
+    setIsEditSubmitting(isSubmitting);
+  };
 
   // Calculate category totals for the chart
   const categoryTotals = useMemo(() => {
@@ -172,7 +268,7 @@ const Dashboard: React.FC = () => {
             <Card className="rounded-2xl shadow-lg hover:shadow-xl transition-all duration-200 overflow-hidden">
               <CardTitle className="font-bold text-lg px-6 pt-6">Recent Expenses</CardTitle>
               <CardContent className="p-6">
-                <ExpenseList />
+                <ExpenseList onEdit={openExpenseEditor} />
               </CardContent>
             </Card>
           ) : (
@@ -182,6 +278,47 @@ const Dashboard: React.FC = () => {
           )}
         </div>
       </div>
+      {expenseToEdit && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 p-4"
+          onMouseDown={event => {
+            if (!isEditSubmittingRef.current && event.target === event.currentTarget) {
+              setExpenseToEdit(null);
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-expense-title"
+            tabIndex={-1}
+            ref={dialogRef}
+            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl sm:p-8"
+          >
+            <div className="mb-6 flex items-center justify-between">
+              <h2 id="edit-expense-title" className="text-xl font-bold text-gray-900">
+                Edit Expense
+              </h2>
+              <button
+                type="button"
+                aria-label="Close edit expense dialog"
+                disabled={isEditSubmitting}
+                onClick={closeExpenseEditor}
+                className="rounded-lg p-2 text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800"
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <ExpenseForm
+              key={expenseToEdit.id}
+              expense={expenseToEdit}
+              onCancel={closeExpenseEditor}
+              onSuccess={() => setExpenseToEdit(null)}
+              onSubmittingChange={handleEditSubmittingChange}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };

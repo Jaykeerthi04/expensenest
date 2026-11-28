@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
+import { useState } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ExpenseProvider, useExpenses } from '../context/ExpenseContext';
 import ExpenseForm from '../components/ExpenseForm';
@@ -60,6 +61,82 @@ const TestComponent = () => {
       </button>
       <button onClick={() => clearExpenses()} disabled={isClearing}>
         {isClearing ? 'Clearing' : 'Clear Expenses'}
+      </button>
+    </div>
+  );
+};
+
+const expenseToUpdate = {
+  id: 'update-1',
+  amount: 100,
+  category: 'Food' as const,
+  date: '2024-09-14',
+  notes: 'Original'
+};
+
+const otherExpense = {
+  id: 'update-2',
+  amount: 30,
+  category: 'Other' as const,
+  date: '2024-09-10',
+  notes: 'Keep unchanged'
+};
+
+const initialUpdateExpensesResponse = () => jsonResponse([
+  {
+    _id: expenseToUpdate.id,
+    amount: expenseToUpdate.amount,
+    category: expenseToUpdate.category,
+    date: `${expenseToUpdate.date}T00:00:00.000Z`,
+    notes: expenseToUpdate.notes
+  },
+  {
+    _id: otherExpense.id,
+    amount: otherExpense.amount,
+    category: otherExpense.category,
+    date: `${otherExpense.date}T00:00:00.000Z`,
+    notes: otherExpense.notes
+  }
+]);
+
+const updatedExpenseResponse = {
+  _id: expenseToUpdate.id,
+  amount: 250,
+  category: 'Travel' as const,
+  date: '2024-09-16T00:00:00.000Z',
+  notes: 'Updated'
+};
+
+const ExpenseUpdateTestComponent = () => {
+  const { expenses, budgets, updateExpense } = useExpenses();
+  const [updateResult, setUpdateResult] = useState<string>('not-submitted');
+
+  return (
+    <div>
+      <div data-testid="update-result">{updateResult}</div>
+      {expenses.map(expense => (
+        <div key={expense.id} data-testid={`expense-${expense.id}`}>
+          {expense.amount} - {expense.category} - {expense.date} - {expense.notes}
+        </div>
+      ))}
+      {budgets.map(budget => (
+        <div key={budget.category} data-testid={`budget-${budget.category}`}>
+          {budget.spent}:{budget.limit}
+        </div>
+      ))}
+      <button
+        onClick={async () => {
+          const succeeded = await updateExpense({
+            ...expenseToUpdate,
+            amount: 250,
+            category: 'Travel',
+            date: '2024-09-16',
+            notes: 'Updated'
+          });
+          setUpdateResult(String(succeeded));
+        }}
+      >
+        Update Expense
       </button>
     </div>
   );
@@ -164,6 +241,128 @@ describe('ExpenseContext', () => {
     });
 
     expect(screen.getByTestId('expense-new-123')).toHaveTextContent('100 - Food');
+  });
+
+  it('updates an expense from the server response and recalculates budget spending', async () => {
+    localStorage.setItem('token', 'test-token');
+    localStorage.setItem('budgets', JSON.stringify([
+      { category: 'Food', limit: 900, spent: 0 },
+      { category: 'Travel', limit: 500, spent: 0 },
+      { category: 'Other', limit: 400, spent: 0 }
+    ]));
+    vi.mocked(global.fetch)
+      .mockResolvedValueOnce(initialUpdateExpensesResponse())
+      .mockResolvedValueOnce(jsonResponse(updatedExpenseResponse));
+
+    render(
+      <ExpenseProvider>
+        <ExpenseUpdateTestComponent />
+      </ExpenseProvider>
+    );
+
+    await waitFor(() => expect(screen.getByTestId('expense-update-1')).toHaveTextContent('100 - Food'));
+    fireEvent.click(screen.getByRole('button', { name: 'Update Expense' }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('update-result')).toHaveTextContent('true');
+      expect(screen.getByTestId('expense-update-1')).toHaveTextContent('250 - Travel - 2024-09-16 - Updated');
+      expect(screen.getByTestId('expense-update-2')).toHaveTextContent('30 - Other - 2024-09-10 - Keep unchanged');
+      expect(screen.getByTestId('budget-Food')).toHaveTextContent('0:900');
+      expect(screen.getByTestId('budget-Travel')).toHaveTextContent('250:500');
+      expect(screen.getByTestId('budget-Other')).toHaveTextContent('30:400');
+    });
+    expect(global.fetch).toHaveBeenLastCalledWith(
+      'http://localhost:5000/api/expenses/update-1',
+      expect.objectContaining({
+        method: 'PUT',
+        headers: expect.objectContaining({ Authorization: 'Bearer test-token' })
+      })
+    );
+  });
+
+  it.each([
+    ['another existing expense', otherExpense.id],
+    ['an unknown expense', 'unknown-expense']
+  ])('rejects an update response for %s and preserves expenses and budgets', async (_label, returnedId) => {
+    localStorage.setItem('token', 'test-token');
+    localStorage.setItem('budgets', JSON.stringify([
+      { category: 'Food', limit: 900, spent: 0 },
+      { category: 'Other', limit: 400, spent: 0 },
+      { category: 'Travel', limit: 500, spent: 0 }
+    ]));
+    vi.mocked(global.fetch)
+      .mockResolvedValueOnce(initialUpdateExpensesResponse())
+      .mockResolvedValueOnce(jsonResponse({ ...updatedExpenseResponse, _id: returnedId }));
+
+    render(
+      <ExpenseProvider>
+        <ExpenseUpdateTestComponent />
+      </ExpenseProvider>
+    );
+    await waitFor(() => expect(screen.getByTestId('expense-update-2')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Update Expense' }));
+
+    await waitFor(() => expect(screen.getByTestId('update-result')).toHaveTextContent('false'));
+    expect(screen.getByTestId('expense-update-1')).toHaveTextContent('100 - Food - 2024-09-14 - Original');
+    expect(screen.getByTestId('expense-update-2')).toHaveTextContent('30 - Other - 2024-09-10 - Keep unchanged');
+    expect(screen.getByTestId('budget-Food')).toHaveTextContent('100:900');
+    expect(screen.getByTestId('budget-Other')).toHaveTextContent('30:400');
+    expect(screen.getByTestId('budget-Travel')).toHaveTextContent('0:500');
+    expect(await screen.findByText('Updated expense response did not match the requested expense')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['HTTP error', jsonResponse({ message: 'Update rejected' }, 500)],
+    ['invalid API response', jsonResponse({ ...updatedExpenseResponse, _id: 42 })]
+  ])('preserves expense state after an %s', async (_label, updateResponse) => {
+    localStorage.setItem('token', 'test-token');
+    vi.mocked(global.fetch)
+      .mockResolvedValueOnce(initialUpdateExpensesResponse())
+      .mockResolvedValueOnce(updateResponse);
+
+    render(
+      <ExpenseProvider>
+        <ExpenseUpdateTestComponent />
+      </ExpenseProvider>
+    );
+    await waitFor(() => expect(screen.getByTestId('expense-update-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Update Expense' }));
+
+    await waitFor(() => expect(screen.getByTestId('update-result')).toHaveTextContent('false'));
+    expect(screen.getByTestId('expense-update-1')).toHaveTextContent('100 - Food - 2024-09-14 - Original');
+    expect(screen.getByTestId('expense-update-2')).toHaveTextContent('30 - Other - 2024-09-10 - Keep unchanged');
+  });
+
+  it('preserves expense state after a network error during update', async () => {
+    localStorage.setItem('token', 'test-token');
+    vi.mocked(global.fetch)
+      .mockResolvedValueOnce(initialUpdateExpensesResponse())
+      .mockRejectedValueOnce(new Error('Network unavailable'));
+
+    render(
+      <ExpenseProvider>
+        <ExpenseUpdateTestComponent />
+      </ExpenseProvider>
+    );
+    await waitFor(() => expect(screen.getByTestId('expense-update-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Update Expense' }));
+
+    await waitFor(() => expect(screen.getByTestId('update-result')).toHaveTextContent('false'));
+    expect(screen.getByTestId('expense-update-1')).toHaveTextContent('100 - Food - 2024-09-14 - Original');
+    expect(screen.getByTestId('expense-update-2')).toHaveTextContent('30 - Other - 2024-09-10 - Keep unchanged');
+  });
+
+  it('returns false without sending an update when the user has no token', async () => {
+    render(
+      <ExpenseProvider>
+        <ExpenseUpdateTestComponent />
+      </ExpenseProvider>
+    );
+    await waitFor(() => expect(screen.getByTestId('update-result')).toHaveTextContent('not-submitted'));
+    fireEvent.click(screen.getByRole('button', { name: 'Update Expense' }));
+
+    await waitFor(() => expect(screen.getByTestId('update-result')).toHaveTextContent('false'));
+    expect(global.fetch).not.toHaveBeenCalled();
   });
 
   it('shows expense creation success only after the backend succeeds', async () => {

@@ -5,7 +5,7 @@ import { CATEGORY_COLORS } from '../constants';
 import { useExpenses } from '../context/ExpenseContext';
 
 interface ExpenseListProps {
-  onEdit?: (expense: Expense) => void;
+  onEdit?: (expense: Expense, trigger: HTMLButtonElement) => void;
 }
 
 const ExpenseList: React.FC<ExpenseListProps> = ({ onEdit }) => {
@@ -73,7 +73,7 @@ const ExpenseList: React.FC<ExpenseListProps> = ({ onEdit }) => {
                 <div className="flex items-center justify-end space-x-3">
                   {onEdit && (
                     <button
-                      onClick={() => onEdit(expense)}
+                      onClick={event => onEdit(expense, event.currentTarget)}
                       className="inline-flex items-center justify-center w-8 h-8 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-all duration-200"
                       aria-label="Edit expense"
                     >

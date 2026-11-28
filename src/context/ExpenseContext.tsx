@@ -8,7 +8,7 @@ interface ExpenseContextType {
   expenses: Expense[];
   addExpense: (expense: NewExpense) => Promise<boolean>;
   deleteExpense: (id: string) => void;
-  updateExpense: (expense: Omit<Expense, 'createdAt' | 'updatedAt'>) => void;
+  updateExpense: (expense: Expense) => Promise<boolean>;
   clearExpenses: () => Promise<boolean>;
   totalExpenses: number;
   selectedPeriod: Period;
@@ -384,7 +384,7 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
     }
   };
 
-  const updateExpense = async (updatedExpense: Expense) => {
+  const updateExpense = async (updatedExpense: Expense): Promise<boolean> => {
     try {
       const token = localStorage.getItem('token');
       if (!token) {
@@ -392,7 +392,7 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
           message: 'Please log in to update expenses',
           type: 'error'
         });
-        return;
+        return false;
       }
 
       const response = await fetch(`${config.API_URL}/api/expenses/${updatedExpense.id}`, {
@@ -411,6 +411,9 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
 
       const serverExpense: unknown = await response.json();
       const formattedExpense = toExpense(serverExpense);
+      if (formattedExpense.id !== updatedExpense.id) {
+        throw new Error('Updated expense response did not match the requested expense');
+      }
 
       setExpenses(currentExpenses => 
         currentExpenses.map(expense => 
@@ -421,12 +424,14 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
         message: 'Expense updated successfully',
         type: 'success'
       });
+      return true;
     } catch (error) {
       console.error('Error updating expense:', error);
       setToast({
         message: error instanceof Error ? error.message : 'Failed to update expense',
         type: 'error'
       });
+      return false;
     }
   };
 

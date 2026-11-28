@@ -1,20 +1,41 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Calendar, FileText, CheckCircle } from 'lucide-react';
-import { Category } from '../types';
+import { Category, Expense } from '../types';
 import { CATEGORY_COLORS } from '../constants';
 import Button from './ui/Button';
 import { useExpenses } from '../context/ExpenseContext';
 
-const ExpenseForm: React.FC = () => {
-  const { addExpense } = useExpenses();
-  const [amount, setAmount] = useState<string>('');
-  const [category, setCategory] = useState<Category>('Housing');
-  const [date, setDate] = useState<string>(new Date().toISOString().split('T')[0]);
-  const [notes, setNotes] = useState<string>('');
+interface ExpenseFormProps {
+  expense?: Expense;
+  onCancel?: () => void;
+  onSuccess?: () => void;
+  onSubmittingChange?: (isSubmitting: boolean) => void;
+}
+
+const dateInputValue = (value: string) => {
+  const parsedDate = new Date(value);
+  return Number.isNaN(parsedDate.getTime()) ? '' : parsedDate.toISOString().split('T')[0];
+};
+
+const ExpenseForm: React.FC<ExpenseFormProps> = ({
+  expense,
+  onCancel,
+  onSuccess,
+  onSubmittingChange
+}) => {
+  const { addExpense, updateExpense } = useExpenses();
+  const [amount, setAmount] = useState<string>(expense ? String(expense.amount) : '');
+  const [category, setCategory] = useState<Category>(expense?.category ?? 'Housing');
+  const [date, setDate] = useState<string>(
+    expense ? dateInputValue(expense.date) : new Date().toISOString().split('T')[0]
+  );
   const [error, setError] = useState<string>('');
+  const [notes, setNotes] = useState<string>(expense?.notes ?? '');
   const [showSuccess, setShowSuccess] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = React.useRef(false);
+  const isEditing = Boolean(expense);
 
   const categoryOptions = Object.keys(CATEGORY_COLORS).map(cat => ({
     value: cat,
@@ -23,7 +44,7 @@ const ExpenseForm: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmitting) return;
+    if (submittingRef.current) return;
     
     // Validate input
     if (!amount || isNaN(Number(amount)) || Number(amount) <= 0) {
@@ -34,16 +55,36 @@ const ExpenseForm: React.FC = () => {
     // Clear error if any
     setError('');
     
+    submittingRef.current = true;
     setIsSubmitting(true);
+    onSubmittingChange?.(true);
     try {
-      const succeeded = await addExpense({
-        amount: Number(amount),
-        category: category as Category,
-        date,
-        notes
-      });
+      const succeeded = expense
+        ? await updateExpense({
+            ...expense,
+            amount: Number(amount),
+            category,
+            date,
+            notes
+          })
+        : await addExpense({
+            amount: Number(amount),
+            category,
+            date,
+            notes
+          });
 
-      if (!succeeded) return;
+      if (!succeeded) {
+        if (isEditing) {
+          setError('Could not update expense. Please try again.');
+        }
+        return;
+      }
+
+      if (isEditing) {
+        onSuccess?.();
+        return;
+      }
 
       setShowSuccess(true);
       setTimeout(() => setShowSuccess(false), 3000);
@@ -52,7 +93,9 @@ const ExpenseForm: React.FC = () => {
       setCategory('Housing');
       setNotes('');
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
+      onSubmittingChange?.(false);
     }
   };
 
@@ -187,9 +230,22 @@ const ExpenseForm: React.FC = () => {
           disabled={isSubmitting}
           className="mt-6 shadow-lg hover:scale-105 transition-all duration-200"
         >
-          {isSubmitting ? 'Adding Expense...' : 'Add Expense'}
+          {isSubmitting
+            ? (isEditing ? 'Saving Changes...' : 'Adding Expense...')
+            : (isEditing ? 'Save Changes' : 'Add Expense')}
         </Button>
       </motion.div>
+      {isEditing && onCancel && (
+        <Button
+          type="button"
+          variant="outline"
+          fullWidth
+          disabled={isSubmitting}
+          onClick={onCancel}
+        >
+          Cancel
+        </Button>
+      )}
     </motion.form>
   );
 };
