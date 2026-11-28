@@ -41,3 +41,15 @@ export const expenseSchema = z.object({
     .optional()
     .default('')
 });
+
+export const profileUpdateSchema = z.object({
+  username: z.string()
+    .trim()
+    .min(1, 'Username cannot be empty')
+    .optional(),
+  profilePic: z.string()
+    .optional()
+}).refine(
+  profile => profile.username !== undefined || profile.profilePic !== undefined,
+  'At least one profile field is required'
+);
