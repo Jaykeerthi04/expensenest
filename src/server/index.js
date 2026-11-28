@@ -10,10 +10,20 @@ const startServer = async () => {
     throw new Error('MONGODB_URI must be configured');
   }
 
+  const configuredFrontendOrigin = process.env.FRONTEND_URL?.trim();
+  const isProduction = process.env.NODE_ENV === 'production';
+  if (isProduction && !configuredFrontendOrigin) {
+    throw new Error('FRONTEND_URL must be configured for production deployments');
+  }
+
+  const frontendOrigin = configuredFrontendOrigin || 'http://localhost:5173';
+  if (frontendOrigin === '*') {
+    throw new Error('FRONTEND_URL must be a specific frontend origin; wildcard CORS is not allowed');
+  }
+
   const databaseName = process.env.MONGODB_DB_NAME || 'expensenest';
   const connection = await mongoose.connect(mongoUri, { dbName: databaseName });
   const port = process.env.PORT || 5000;
-  const frontendOrigin = process.env.FRONTEND_URL || 'http://localhost:5173';
   const app = createApp(frontendOrigin);
 
   console.log(`MongoDB Connected: ${connection.connection.host}`);

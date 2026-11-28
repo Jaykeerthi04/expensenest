@@ -23,7 +23,7 @@ const createApp = (frontendOrigin = 'http://localhost:5173') => {
 
   app.use(express.json());
   app.use(cors({
-    origin: frontendOrigin,
+    origin: (origin, callback) => callback(null, origin === frontendOrigin),
     credentials: true
   }));
 

@@ -111,7 +111,7 @@ npm install -g vercel
 vercel
 ```
 4. Set environment variables in Vercel:
-   - `VITE_API_URL`: Your backend API URL
+   - `VITE_API_URL` (required): The deployed backend API origin/base URL used by the frontend. The frontend appends its existing `/api/...` routes, so configure the backend base URL, not a specific endpoint. Do not include a trailing slash.
 
 ### Backend Deployment (Render)
 
@@ -122,10 +122,13 @@ vercel
    - Build Command: `npm install`
    - Start Command: `node src/server/index.js`
 5. Add environment variables:
-   - `NODE_ENV`: production
-   - `MONGODB_URI`: Your MongoDB connection string
-   - `JWT_SECRET`: Your JWT secret key
-   - `PORT`: 5000
+   - `NODE_ENV` (required): `production`
+   - `MONGODB_URI` (required): The MongoDB connection string for the deployed application
+   - `JWT_SECRET` (required): A securely generated secret; never commit or share its value
+   - `FRONTEND_URL` (required): The deployed frontend origin, without a path. CORS allows this configured origin only; wildcard origins are not supported.
+   - `MONGODB_DB_NAME` (optional): The database name; defaults to `expensenest`
+
+   Render supplies `PORT` to the service automatically. The server retains its local-development port fallback when `PORT` is not set.
 
 ## Contributing
 
