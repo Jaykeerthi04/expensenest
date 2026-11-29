@@ -13,10 +13,10 @@ mongosh \
   "$MONGO_INITDB_DATABASE" \
   --eval '
     const admin = db.getSiblingDB("admin");
-    if (admin.auth(
+    if ((await admin.auth(
       process.env.MONGO_INITDB_ROOT_USERNAME,
       process.env.MONGO_INITDB_ROOT_PASSWORD
-    ) !== 1) {
+    )).ok !== 1) {
       throw new Error("MongoDB initialization authentication failed");
     }
 

@@ -7,7 +7,7 @@ if (!databaseName || !username || !password) {
 }
 
 const database = db.getSiblingDB(databaseName);
-if (database.auth(username, password) !== 1) {
+if ((await database.auth(username, password)).ok !== 1) {
   throw new Error('MongoDB application authentication failed');
 }
 
