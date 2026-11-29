@@ -51,7 +51,7 @@ jobs:
         run: npm ci
 
       - name: Run MongoDB-free test suite
-        run: npx vitest run --exclude src/server/tests/api.test.js --maxWorkers=1
+        run: npx vitest run --exclude src/server/tests/api.test.js --poolOptions.threads.minThreads=1 --poolOptions.threads.maxThreads=1
 
       - name: Validate Atlas-mode Compose configuration
         shell: bash
