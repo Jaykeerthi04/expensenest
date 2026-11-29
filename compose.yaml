@@ -15,6 +15,7 @@ services:
     stop_grace_period: 25s
     networks:
       proxy:
+        ipv4_address: 172.30.0.3
         aliases:
           - backend
     healthcheck:
