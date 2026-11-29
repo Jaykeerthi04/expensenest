@@ -93,7 +93,26 @@ jobs:
           set -Eeuo pipefail
           compose=(docker compose --project-name "$COMPOSE_PROJECT_NAME" -f compose.yaml -f compose.local.yaml)
           "${compose[@]}" build backend frontend
-          "${compose[@]}" up -d --no-build
+          if "${compose[@]}" up -d --no-build; then
+            :
+          else
+            up_status=$?
+
+            redact_ci_credentials() {
+              python3 -c $'import os\nimport sys\n\ndiagnostic = sys.stdin.read()\nfor name in (\n    "JWT_SECRET",\n    "MONGO_INITDB_ROOT_USERNAME",\n    "MONGO_INITDB_ROOT_PASSWORD",\n    "MONGO_APP_USERNAME",\n    "MONGO_APP_PASSWORD",\n):\n    credential = os.environ.get(name, "")\n    if credential:\n        diagnostic = diagnostic.replace(credential, "[REDACTED]")\nsys.stdout.write(diagnostic)\n'
+            }
+
+            echo "Compose startup failed; collecting MongoDB diagnostics."
+            mongodb_container_id="$("${compose[@]}" ps -aq mongodb 2>/dev/null || true)"
+            if [[ -n "$mongodb_container_id" ]]; then
+              docker inspect --format='MongoDB health status: {{if .State.Health}}{{.State.Health.Status}}{{else}}not available{{end}}{{range .State.Health.Log}}{{printf "\nHealth check exit=%d started=%s finished=%s output:\n%s" .ExitCode .Start .End .Output}}{{end}}' \
+                "$mongodb_container_id" 2>&1 | redact_ci_credentials || true
+            else
+              echo "No MongoDB container was found for health diagnostics."
+            fi
+            "${compose[@]}" logs --no-color mongodb 2>&1 | redact_ci_credentials || true
+            exit "$up_status"
+          fi
 
           wait_until_healthy() {
             local service="$1"
