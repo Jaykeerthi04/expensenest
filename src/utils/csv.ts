@@ -15,10 +15,20 @@ const escapeSpreadsheetFormula = (value: string): string => {
 };
 
 const escapeCsvValue = (value: string | number): string => {
-  const stringValue = String(value);
+  const safeValue = typeof value === 'string' ? escapeSpreadsheetFormula(value) : value;
+  const stringValue = String(safeValue);
   return /[",\r\n]/.test(stringValue)
     ? `"${stringValue.replace(/"/g, '""')}"`
     : stringValue;
+};
+
+export const serializeCsvRows = (
+  rows: (string | number)[][],
+  options: { lineEnding?: '\n' | '\r\n'; includeBom?: boolean } = {}
+): string => {
+  const lineEnding = options.lineEnding ?? '\r\n';
+  const csv = rows.map(row => row.map(escapeCsvValue).join(',')).join(lineEnding);
+  return options.includeBom === false ? csv : `\uFEFF${csv}`;
 };
 
 export const serializeExpensesToCsv = (expenses: Expense[]): string => {
@@ -26,14 +36,13 @@ export const serializeExpensesToCsv = (expenses: Expense[]): string => {
     ['Date', 'Category', 'Amount', 'Notes'],
     ...expenses.map(expense => [
       expense.date.slice(0, 10),
-      escapeSpreadsheetFormula(expense.category),
+      expense.category,
       expense.amount,
-      escapeSpreadsheetFormula(expense.notes)
+      expense.notes
     ])
   ];
 
-  const csv = rows.map(row => row.map(escapeCsvValue).join(',')).join('\r\n');
-  return `\uFEFF${csv}`;
+  return serializeCsvRows(rows);
 };
 
 export const getExpensesCsvFilename = (
