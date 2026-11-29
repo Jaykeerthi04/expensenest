@@ -1,0 +1,169 @@
+name: Docker Runtime Validation
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+      - feature/production-upgrade
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docker-runtime:
+    name: Build and verify Docker Compose
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      COMPOSE_PROJECT_NAME: expensenest-ci-${{ github.run_id }}-${{ github.run_attempt }}
+      FRONTEND_PORT: 18080
+      FRONTEND_URL: http://localhost:18080
+      NODE_ENV: production
+      PORT: 5000
+      MONGODB_DB_NAME: expensenest
+      TRUST_PROXY: 172.30.0.2
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Create temporary test-only environment values
+        shell: bash
+        run: |
+          {
+            printf 'JWT_SECRET=%s\n' "$(openssl rand -hex 32)"
+            printf 'MONGO_INITDB_ROOT_USERNAME=ci_root\n'
+            printf 'MONGO_INITDB_ROOT_PASSWORD=%s\n' "$(openssl rand -hex 32)"
+            printf 'MONGO_APP_USERNAME=ci_app\n'
+            printf 'MONGO_APP_PASSWORD=%s\n' "$(openssl rand -hex 32)"
+          } >> "$GITHUB_ENV"
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Run MongoDB-free test suite
+        run: npx vitest run --exclude src/server/tests/api.test.js --maxWorkers=1
+
+      - name: Validate Atlas-mode Compose configuration
+        shell: bash
+        env:
+          MONGODB_URI: mongodb+srv://ci.invalid/expensenest
+        run: |
+          set -o pipefail
+          docker compose -f compose.yaml config --format json |
+            node -e '
+              let input = "";
+              process.stdin.setEncoding("utf8");
+              process.stdin.on("data", chunk => { input += chunk; });
+              process.stdin.on("end", () => {
+                try {
+                  const compose = JSON.parse(input);
+                  const services = compose.services ?? {};
+                  const backend = services.backend;
+                  if (
+                    !backend ||
+                    !services.frontend ||
+                    services.mongodb ||
+                    backend.environment?.MONGODB_URI !== process.env.MONGODB_URI
+                  ) {
+                    console.error("Atlas-mode Compose service validation failed.");
+                    process.exitCode = 1;
+                    return;
+                  }
+                  console.log("Atlas-mode Compose configuration validated.");
+                } catch {
+                  console.error("Atlas-mode Compose configuration could not be validated.");
+                  process.exitCode = 1;
+                }
+              });
+            '
+
+      - name: Build and run local MongoDB Compose stack
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          compose=(docker compose --project-name "$COMPOSE_PROJECT_NAME" -f compose.yaml -f compose.local.yaml)
+          "${compose[@]}" build backend frontend
+          "${compose[@]}" up -d --no-build
+
+          wait_until_healthy() {
+            local service="$1"
+            local timeout_seconds=180
+            local elapsed=0
+            local container_id
+            local health
+
+            container_id="$("${compose[@]}" ps -q "$service")"
+            if [[ -z "$container_id" ]]; then
+              printf 'No container found for %s\n' "$service" >&2
+              return 1
+            fi
+
+            while (( elapsed < timeout_seconds )); do
+              health="$(docker inspect --format '{{.State.Health.Status}}' "$container_id" 2>/dev/null || true)"
+              if [[ "$health" == "healthy" ]]; then
+                printf '%s became healthy\n' "$service"
+                return 0
+              fi
+              if [[ "$health" == "unhealthy" ]]; then
+                printf '%s became unhealthy\n' "$service" >&2
+                return 1
+              fi
+              sleep 5
+              elapsed=$((elapsed + 5))
+            done
+
+            printf 'Timed out waiting for %s health (last status: %s)\n' "$service" "${health:-unknown}" >&2
+            return 1
+          }
+
+          wait_until_healthy mongodb
+          wait_until_healthy backend
+          wait_until_healthy frontend
+
+          "${compose[@]}" exec -T backend node -e \
+            "fetch('http://127.0.0.1:5000/api/health/ready').then(async response => { const body = await response.json(); if (!response.ok || body.status !== 'ready') process.exit(1); }).catch(() => process.exit(1))"
+
+          curl --fail --silent --show-error "http://127.0.0.1:${FRONTEND_PORT}/healthz" >/dev/null
+
+          readiness="$(curl --fail --silent --show-error "http://127.0.0.1:${FRONTEND_PORT}/api/health/ready")"
+          if [[ "$readiness" != '{"status":"ready"}' ]]; then
+            printf 'Unexpected readiness response from Nginx API proxy: %s\n' "$readiness" >&2
+            exit 1
+          fi
+
+          homepage="$(mktemp)"
+          route_page="$(mktemp)"
+          trap 'rm -f "$homepage" "$route_page"' EXIT
+          curl --fail --silent --show-error "http://127.0.0.1:${FRONTEND_PORT}/" --output "$homepage"
+          curl --fail --silent --show-error "http://127.0.0.1:${FRONTEND_PORT}/reports" --output "$route_page"
+          cmp --silent "$homepage" "$route_page"
+          grep --quiet '<div id="root"></div>' "$route_page"
+
+          printf 'Nginx health, backend readiness, API proxy, and /reports SPA fallback passed\n'
+
+      - name: Clean up Compose resources
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          if ! command -v docker >/dev/null 2>&1; then
+            echo "Docker is unavailable; no Compose resources to clean up."
+            exit 0
+          fi
+          if ! docker compose version >/dev/null 2>&1; then
+            echo "Docker Compose is unavailable; no Compose resources to clean up."
+            exit 0
+          fi
+          docker compose --project-name "$COMPOSE_PROJECT_NAME" -f compose.yaml -f compose.local.yaml \
+            down --volumes --rmi local --remove-orphans
