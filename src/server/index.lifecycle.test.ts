@@ -6,8 +6,7 @@ const validEnvironment = {
   NODE_ENV: 'test',
   JWT_SECRET: 'test-only-secret',
   MONGODB_URI: 'mongodb://127.0.0.1:27018/test',
-  FRONTEND_URL: 'http://localhost:5173',
-  PORT: '5000'
+  FRONTEND_URL: 'http://localhost:5173'
 };
 
 class FakeProcess extends EventEmitter {
@@ -83,6 +82,7 @@ describe('backend startup and shutdown lifecycle', () => {
     });
 
     expect(running).not.toBeNull();
+    expect(dependencies.app.listen).toHaveBeenCalledWith(5000, '0.0.0.0');
     const shutdownOne = running!.shutdown();
     const shutdownTwo = running!.shutdown();
     await Promise.all([shutdownOne, shutdownTwo]);
@@ -230,6 +230,91 @@ describe('backend startup and shutdown lifecycle', () => {
     expect(running).toBeNull();
     expect(dependencies.mongooseClient.connect).not.toHaveBeenCalled();
     expect(dependencies.mongooseClient.disconnect).not.toHaveBeenCalled();
+    expect(dependencies.processObject.exitCode).toBe(1);
+  });
+
+  it('uses a configured numeric TCP port', async () => {
+    const { startServer } = await import(serverModulePath);
+    const dependencies = createDependencies();
+
+    await startServer({
+      environment: { ...validEnvironment, PORT: '43123' },
+      mongooseClient: dependencies.mongooseClient,
+      createAppFactory: () => dependencies.app,
+      processObject: dependencies.processObject,
+      logger: dependencies.logger
+    });
+    expect(dependencies.app.listen).toHaveBeenCalledWith(43123, '0.0.0.0');
+  });
+
+  it.each(['', 'abc', '1.5', '-1', '0', '65536', '1e3'])(
+    'rejects invalid PORT value %j before connecting or listening',
+    async PORT => {
+      const { startServer } = await import(serverModulePath);
+      const dependencies = createDependencies();
+
+      const running = await startServer({
+        environment: { ...validEnvironment, PORT },
+        mongooseClient: dependencies.mongooseClient,
+        createAppFactory: () => dependencies.app,
+        processObject: dependencies.processObject,
+        logger: dependencies.logger
+      });
+
+      expect(running).toBeNull();
+      expect(dependencies.mongooseClient.connect).not.toHaveBeenCalled();
+      expect(dependencies.app.listen).not.toHaveBeenCalled();
+      expect(dependencies.processObject.exitCode).toBe(1);
+      expect(dependencies.logger.error).toHaveBeenCalledWith(
+        'Failed to start server. Verify configuration and service availability.'
+      );
+    }
+  );
+
+  it('passes local MongoDB credentials separately from the URI', async () => {
+    const { startServer } = await import(serverModulePath);
+    const dependencies = createDependencies();
+    const password = 'pass@:/?#[]!$&()*+,;=%';
+
+    await startServer({
+      environment: {
+        ...validEnvironment,
+        MONGODB_URI: 'mongodb://mongodb:27017/expensenest',
+        MONGO_APP_USERNAME: 'expense-app',
+        MONGO_APP_PASSWORD: password
+      },
+      mongooseClient: dependencies.mongooseClient,
+      createAppFactory: () => dependencies.app,
+      processObject: dependencies.processObject,
+      logger: dependencies.logger
+    });
+
+    expect(dependencies.mongooseClient.connect).toHaveBeenCalledWith(
+      'mongodb://mongodb:27017/expensenest',
+      {
+        dbName: 'expensenest',
+        user: 'expense-app',
+        pass: password,
+        authSource: 'expensenest'
+      }
+    );
+    expect(JSON.stringify(dependencies.logger.log.mock.calls)).not.toContain(password);
+  });
+
+  it('rejects incomplete local MongoDB credentials before connecting', async () => {
+    const { startServer } = await import(serverModulePath);
+    const dependencies = createDependencies();
+
+    await startServer({
+      environment: { ...validEnvironment, MONGO_APP_USERNAME: 'expense-app' },
+      mongooseClient: dependencies.mongooseClient,
+      createAppFactory: () => dependencies.app,
+      processObject: dependencies.processObject,
+      logger: dependencies.logger
+    });
+
+    expect(dependencies.mongooseClient.connect).not.toHaveBeenCalled();
+    expect(JSON.stringify(dependencies.logger.error.mock.calls)).not.toContain('expense-app');
     expect(dependencies.processObject.exitCode).toBe(1);
   });
 });

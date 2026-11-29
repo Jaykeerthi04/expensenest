@@ -28,12 +28,38 @@ const validateServerEnvironment = environment => {
     throw new Error('FRONTEND_URL must be a specific frontend origin; wildcard CORS is not allowed');
   }
 
+  const mongoAppUsername = environment.MONGO_APP_USERNAME;
+  const mongoAppPassword = environment.MONGO_APP_PASSWORD;
+  const hasMongoAppUsername = typeof mongoAppUsername === 'string' && mongoAppUsername.trim().length > 0;
+  const hasMongoAppPassword = typeof mongoAppPassword === 'string' && mongoAppPassword.length > 0;
+  if (hasMongoAppUsername !== hasMongoAppPassword) {
+    throw new Error('MONGO_APP_USERNAME and MONGO_APP_PASSWORD must be configured together.');
+  }
+
+  const configuredPort = environment.PORT;
+  const port = configuredPort === undefined
+    ? 5000
+    : typeof configuredPort === 'number'
+      ? configuredPort
+      : typeof configuredPort === 'string' && /^\d+$/.test(configuredPort)
+        ? Number(configuredPort)
+        : NaN;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('PORT must be an integer between 1 and 65535.');
+  }
+
+  const databaseName = environment.MONGODB_DB_NAME || 'expensenest';
   return {
     mongoUri: environment.MONGODB_URI,
+    mongoOptions: {
+      dbName: databaseName,
+      ...(hasMongoAppUsername && hasMongoAppPassword
+        ? { user: mongoAppUsername, pass: mongoAppPassword, authSource: databaseName }
+        : {})
+    },
     frontendOrigin,
     trustedProxyAddresses: parseTrustedProxyAddresses(environment.TRUST_PROXY, environment.NODE_ENV),
-    databaseName: environment.MONGODB_DB_NAME || 'expensenest',
-    port: environment.PORT || 5000
+    port
   };
 };
 
@@ -76,12 +102,10 @@ const startServer = async ({
     const app = appFactory(settings.frontendOrigin, settings.trustedProxyAddresses);
 
     connectionAttempted = true;
-    const connection = await mongooseClient.connect(settings.mongoUri, {
-      dbName: settings.databaseName
-    });
+    const connection = await mongooseClient.connect(settings.mongoUri, settings.mongoOptions);
 
     logger.log(`MongoDB Connected: ${connection.connection.host}`);
-    server = app.listen(settings.port);
+    server = app.listen(settings.port, '0.0.0.0');
     await new Promise((resolve, reject) => {
       const handleListenError = error => reject(error);
       server.once('error', handleListenError);
