@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import {
   JwtSecretConfigurationError,
   ProxyTrustConfigurationError,
-  parseTrustedProxyAddresses,
+  parseTrustedProxyConfiguration,
   validateJwtSecret
 } from './env.js';
 
@@ -58,7 +58,12 @@ const validateServerEnvironment = environment => {
         : {})
     },
     frontendOrigin,
-    trustedProxyAddresses: parseTrustedProxyAddresses(environment.TRUST_PROXY, environment.NODE_ENV),
+    trustedProxyConfiguration: parseTrustedProxyConfiguration(
+      environment.TRUST_PROXY,
+      environment.TRUST_PROXY_HOPS,
+      environment.RENDER,
+      environment.NODE_ENV
+    ),
     port
   };
 };
@@ -99,7 +104,7 @@ const startServer = async ({
   try {
     const settings = validateServerEnvironment(environment);
     const appFactory = createAppFactory ?? (await import('./app.js')).createApp;
-    const app = appFactory(settings.frontendOrigin, settings.trustedProxyAddresses);
+    const app = appFactory(settings.frontendOrigin, settings.trustedProxyConfiguration);
 
     connectionAttempted = true;
     const connection = await mongooseClient.connect(settings.mongoUri, settings.mongoOptions);

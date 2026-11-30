@@ -61,9 +61,35 @@ const parseTrustedProxyAddresses = (value, nodeEnv) => {
   return addresses;
 };
 
+const parseTrustedProxyConfiguration = (addressesValue, hopsValue, renderValue, nodeEnv) => {
+  const configuredHops = typeof hopsValue === 'string' ? hopsValue.trim() : '';
+  if (!configuredHops) return parseTrustedProxyAddresses(addressesValue, nodeEnv);
+
+  if (renderValue !== 'true') {
+    throw new ProxyTrustConfigurationError(
+      'TRUST_PROXY_HOPS requires RENDER=true.'
+    );
+  }
+
+  const configuredAddresses = typeof addressesValue === 'string' ? addressesValue.trim() : '';
+  if (configuredAddresses) {
+    throw new ProxyTrustConfigurationError(
+      'Configure either TRUST_PROXY addresses or TRUST_PROXY_HOPS, not both.'
+    );
+  }
+  if (configuredHops !== '1') {
+    throw new ProxyTrustConfigurationError(
+      'TRUST_PROXY_HOPS must be exactly 1 for the Render proxy configuration.'
+    );
+  }
+
+  return 1;
+};
+
 export {
   JwtSecretConfigurationError,
   ProxyTrustConfigurationError,
   validateJwtSecret,
-  parseTrustedProxyAddresses
+  parseTrustedProxyAddresses,
+  parseTrustedProxyConfiguration
 };

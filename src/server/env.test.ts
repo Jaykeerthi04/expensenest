@@ -69,6 +69,49 @@ describe('trusted proxy configuration', () => {
       .toEqual(['10.0.0.1', '10.0.1.0/24', '2001:db8::1', '2001:db8:1::/64']);
   });
 
+  it('accepts the explicit one-hop Render proxy configuration', async () => {
+    const { parseTrustedProxyConfiguration } = await import(envModulePath);
+
+    expect(parseTrustedProxyConfiguration(undefined, '1', 'true', 'production')).toBe(1);
+  });
+
+  it.each([undefined, 'false', 'True', 'yes'])(
+    'rejects the Render hop setting without exact RENDER=true marker (%s)',
+    async renderValue => {
+      const { parseTrustedProxyConfiguration } = await import(envModulePath);
+
+      expect(() => parseTrustedProxyConfiguration(undefined, '1', renderValue, 'production')).toThrow(
+        'TRUST_PROXY_HOPS requires RENDER=true.'
+      );
+    }
+  );
+
+  it('uses the strict address parser when the Render hop setting is absent', async () => {
+    const { parseTrustedProxyConfiguration } = await import(envModulePath);
+
+    expect(parseTrustedProxyConfiguration('172.30.0.2', undefined, undefined, 'production'))
+      .toEqual(['172.30.0.2']);
+  });
+
+  it.each(['0', '2', '01', '1.0', 'true', '*', '10.0.0.1'])(
+    'rejects unsupported trusted proxy hop count %s',
+    async value => {
+      const { parseTrustedProxyConfiguration } = await import(envModulePath);
+
+      expect(() => parseTrustedProxyConfiguration(undefined, value, 'true', 'production')).toThrow(
+        'TRUST_PROXY_HOPS must be exactly 1 for the Render proxy configuration.'
+      );
+    }
+  );
+
+  it('rejects configuring proxy addresses and hop count together', async () => {
+    const { parseTrustedProxyConfiguration } = await import(envModulePath);
+
+    expect(() => parseTrustedProxyConfiguration('172.30.0.2', '1', 'true', 'production')).toThrow(
+      'Configure either TRUST_PROXY addresses or TRUST_PROXY_HOPS, not both.'
+    );
+  });
+
   it.each([
     '*',
     'true',
