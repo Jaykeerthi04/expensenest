@@ -1,14 +1,23 @@
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, User } from '../app.js';
 import Expense from '../models/Expense.js';
 
 const testDatabaseName = 'expensenest_test';
 let server;
 let baseUrl;
-const app = createApp('http://backend-test.local');
+
+const closeTestServer = async () => {
+  if (!server) return;
+  const activeServer = server;
+  server = undefined;
+  if (!activeServer.listening) return;
+  await new Promise((resolve, reject) => {
+    activeServer.close(error => error ? reject(error) : resolve());
+  });
+};
 
 const send = (path, { method = 'GET', token, body } = {}) => fetch(`${baseUrl}${path}`, {
   method,
@@ -44,7 +53,12 @@ beforeAll(async () => {
   if (mongoose.connection.name !== testDatabaseName) {
     throw new Error(`Backend tests must connect only to ${testDatabaseName}.`);
   }
+});
 
+beforeEach(async () => {
+  await Promise.all([User.deleteMany({}), Expense.deleteMany({})]);
+
+  const app = createApp('http://backend-test.local');
   server = app.listen(0);
   await new Promise((resolve, reject) => {
     server.once('listening', resolve);
@@ -57,17 +71,11 @@ beforeAll(async () => {
   baseUrl = `http://127.0.0.1:${address.port}`;
 });
 
-beforeEach(async () => {
-  await Promise.all([User.deleteMany({}), Expense.deleteMany({})]);
-});
+afterEach(closeTestServer);
 
 afterAll(async () => {
   try {
-    if (server) {
-      await new Promise((resolve, reject) => {
-        server.close(error => error ? reject(error) : resolve());
-      });
-    }
+    await closeTestServer();
   } finally {
     try {
       if (mongoose.connection.readyState === 1) {
@@ -80,6 +88,20 @@ afterAll(async () => {
 });
 
 describe('authentication', () => {
+  it('keeps rate-limit traffic isolated to the current integration test', async () => {
+    const responses = [];
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      responses.push(await register(`rate-limit-${attempt}@example.test`));
+    }
+
+    expect(responses.map(({ response }) => response.status)).toEqual([201, 201, 201, 201, 201, 429]);
+  });
+
+  it('allows registration after a prior integration test reaches its rate limit', async () => {
+    const { response } = await register('after-rate-limit@example.test');
+    expect(response.status).toBe(201);
+  });
+
   it('registers users with a hashed password and a seven-day JWT', async () => {
     const { response, data } = await register('first@example.test');
     expect(response.status).toBe(201);
@@ -142,13 +164,27 @@ describe('authentication', () => {
       body: { username: '', email: 'not-an-email', password: 'short' }
     });
     expect(registration.status).toBe(400);
-    expect(await registration.json()).toMatchObject({ message: 'Validation failed' });
+    expect(await registration.json()).toMatchObject({
+      message: 'Validation failed',
+      errors: {
+        username: expect.any(Array),
+        email: expect.any(Array),
+        password: expect.any(Array)
+      }
+    });
 
     const login = await send('/api/auth/login', {
       method: 'POST',
       body: { email: 'not-an-email', password: '' }
     });
     expect(login.status).toBe(400);
+    expect(await login.json()).toMatchObject({
+      message: 'Validation failed',
+      errors: {
+        email: expect.any(Array),
+        password: expect.any(Array)
+      }
+    });
   });
 
   it.each([
@@ -226,7 +262,10 @@ describe('expense API and ownership', () => {
     const { data } = await register('validation@example.test');
     const missingFields = await createExpense(data.token, { amount: undefined });
     expect(missingFields.status).toBe(400);
-    expect(await missingFields.json()).toMatchObject({ message: 'Validation failed' });
+    expect(await missingFields.json()).toMatchObject({
+      message: 'Validation failed',
+      errors: { amount: expect.any(Array) }
+    });
 
     const invalidAmount = await createExpense(data.token, { amount: -1 });
     expect(invalidAmount.status).toBe(400);
@@ -295,7 +334,10 @@ describe('expense API and ownership', () => {
       body: { username: '   ' }
     });
     expect(invalidUpdate.status).toBe(400);
-    expect(await invalidUpdate.json()).toMatchObject({ message: 'Validation failed' });
+    expect(await invalidUpdate.json()).toMatchObject({
+      message: 'Validation failed',
+      errors: { username: expect.any(Array) }
+    });
 
     const profile = await send('/api/user/profile', { token: data.token });
     expect(await profile.json()).toMatchObject({ username: 'Test User' });
