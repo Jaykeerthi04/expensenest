@@ -1,38 +1,51 @@
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             [![build passing](https://github.com/Jaykeerthi04/expensenest/actions/workflows/ci.yml/badge.svg)](https://github.com/Jaykeerthi04/expensenest/actions/workflows/ci.yml)
+# ExpenseNest - Personal Finance Management Application
 
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             # ExpenseNest - Personal Finance Management Application
-
-ExpenseNest is a modern, user-friendly expense tracking application built with React, TypeScript, and Node.js. It helps users manage their personal finances with an intuitive interface and powerful features.
+ExpenseNest is a full-stack personal finance application for recording and reviewing expenses. It combines a React and TypeScript frontend with an Express API and MongoDB-backed, user-scoped data.
 
 ## Live Demo
 
-[Open the live ExpenseNest application](https://expensenest.pages.dev) — the deployed production application.
+[Open the deployed production application](https://expensenest.pages.dev)
 
 ## Features
 
-- 🔐 Secure user authentication
-- 👤 Customizable user profiles
-- 💰 Expense tracking and management
-- ☁️ Server-side expense persistence in MongoDB, scoped per user
-- ✅ Server-side input validation with Zod on authentication and expense routes
-- 📊 Financial reports and analytics
-- 📄 CSV export of filtered expense reports
-- 🎨 Modern and responsive UI with Tailwind CSS
-- ⚡ Fast and reliable performance with Vite
+- Register and sign in, manage a profile, and keep expense data scoped to the signed-in user.
+- Create, edit, and delete expenses.
+- Search expenses by notes; filter by category and date range; sort by date, amount, or notes.
+- Review financial reports and analytics.
+- Export all or filtered expenses as CSV.
+- Import expenses from a JSON file without replacing existing expenses.
+- Use a responsive interface for desktop and mobile layouts.
 
 ## Testing
 
-The project uses Vitest and React Testing Library. Run the MongoDB-free suite with:
+The project uses Vitest and React Testing Library. Run the MongoDB-free frontend and unit test suite with:
 
-```powershell
-npx vitest run --exclude src/server/tests/api.test.js
+```bash
+npm test -- --run
 ```
 
-The backend API integration suite requires a dedicated MongoDB test instance and explicit isolation confirmation. Read [src/server/tests/README.md](./src/server/tests/README.md) before configuring `TEST_MONGODB_URI`; do not run that suite against development or production data.
+Backend API integration tests use a separate Vitest configuration and require an isolated MongoDB test server. Read [src/server/tests/README.md](./src/server/tests/README.md) before configuring `TEST_MONGODB_URI`. The test setup clears collections in the `expensenest_test` database; do not point it at development or production data.
+
+Run the backend suite only after confirming the MongoDB server is dedicated to testing and setting both required environment variables:
+
+```powershell
+$env:TEST_MONGODB_URI = 'mongodb://127.0.0.1:27018/expensenest_test'
+$env:TEST_MONGODB_ISOLATION_CONFIRMED = 'true'
+npx vitest run --config vitest.backend.config.js
+```
+
+Other project checks:
+
+```bash
+npm run typecheck
+npm run lint
+npm run build
+```
 
 ## Tech Stack
 
 ### Frontend
+
 - React 18
 - TypeScript
 - Vite
@@ -42,24 +55,50 @@ The backend API integration suite requires a dedicated MongoDB test instance and
 - Axios
 
 ### Backend
+
 - Node.js
 - Express
-- MongoDB
-- JWT Authentication
+- Mongoose
+- Zod
+- JSON Web Tokens (JWT)
 - bcryptjs
-- CORS
+- CORS and express-rate-limit
+
+### Database
+
+- MongoDB, including MongoDB Atlas for the deployed application
+
+### Testing
+
+- Vitest
+- React Testing Library and jsdom
+- MongoDB-backed API integration tests
+
+### DevOps
+
+- GitHub Actions
+- Docker and Docker Compose
+- Nginx
+
+### Deployment
+
+- Cloudflare Pages (frontend)
+- Render Web Service using Docker (backend)
+- MongoDB Atlas M0 (database)
 
 ## Security
 
-- JWT-based authentication protects user sessions and API requests.
-- Passwords are hashed with bcryptjs before they are stored.
-- Data-level isolation ensures users can only access their own expenses, with ownership checks on update and delete operations.
-- CORS is restricted to the configured frontend origin through `FRONTEND_URL`.
-- Server-side request validation is enforced with Zod on authentication and expense routes.
+- JWTs authenticate API requests and expire after seven days.
+- Passwords are hashed with bcryptjs before storage.
+- Expense reads are scoped to the authenticated user; update and delete operations verify record ownership.
+- Zod validates authentication, profile, and expense request data on the server.
+- CORS allows the configured `FRONTEND_URL` origin and credentialed requests.
+- Login attempts are limited to 10 per 15 minutes, and registrations to 5 per hour.
+- In production, configure trusted proxies explicitly. Use `TRUST_PROXY` with trusted IP addresses/CIDRs for deployments that need address-based proxy trust; Render uses `RENDER=true` and `TRUST_PROXY_HOPS=1`. Do not configure both proxy settings.
 
 ## CI/CD
 
-GitHub Actions automatically runs the build, lint, and test checks on pushes to `main` and pull requests targeting `main`. The [build passing badge](https://github.com/Jaykeerthi04/expensenest/actions/workflows/ci.yml) at the top of this README links to the workflow status.
+GitHub Actions runs the CI workflow on pushes to `main` and `feature/production-upgrade`, and on pull requests targeting `main`. It installs from the committed lockfile with `npm ci`, then runs the production build, TypeScript check, lint, MongoDB-free test suite, and backend API integration suite against a dedicated MongoDB service. A separate Docker runtime workflow builds the images, starts the Compose stack with MongoDB, and checks container health, backend readiness, API proxying, and frontend route fallback. It runs on pushes to `main` and `feature/production-upgrade`, pull requests to `main`, and manual dispatch.
 
 ## Getting Started
 
@@ -87,11 +126,11 @@ NODE_ENV=development
 MONGODB_URI=your_mongodb_connection_string
 JWT_SECRET=your_jwt_secret_key
 PORT=5000
-FRONTEND_URL=http://localhost:5173
+FRONTEND_URL=http://localhost:8080
 VITE_API_URL=http://localhost:5000
 ```
 
-For host-based local development, leave `TRUST_PROXY` unset. These `FRONTEND_URL` and `VITE_API_URL` values are for the Vite development server; Docker Compose uses the frontend origin on port 8080 and builds with the same-origin API base `/`.
+For host-based local development, leave `TRUST_PROXY` unset. `FRONTEND_URL` must match the browser origin; Vite is configured to serve on port 8080. `VITE_API_URL` is the frontend's API base URL. Docker Compose separately uses the frontend origin on port 8080 and builds with the same-origin API base `/`.
 
 4. Start the development servers:
 
@@ -105,7 +144,7 @@ In another terminal (for frontend):
 npm run dev
 ```
 
-5. Open http://localhost:5173 in your browser
+5. Open http://localhost:8080 in your browser
 
 ### Backend Operations
 
@@ -116,7 +155,7 @@ npm run dev
 
 Backend environment variables:
 
-- Required: `MONGODB_URI`, `JWT_SECRET` (at least 32 non-whitespace characters in production), `FRONTEND_URL` (required in production), and `TRUST_PROXY` (required in production; explicit trusted proxy IPs/CIDRs only).
+- Required: `MONGODB_URI`, `JWT_SECRET` (at least 32 non-whitespace characters in production), and `FRONTEND_URL` (required in production). Production proxy trust must use either explicit `TRUST_PROXY` IPs/CIDRs or the Render-only `TRUST_PROXY_HOPS=1` setting with `RENDER=true`.
 - `NODE_ENV=production` selects production validation and must be set in production.
 - Optional: `PORT` (defaults to `5000` when not supplied) and `MONGODB_DB_NAME` (defaults to `expensenest`).
 
@@ -124,7 +163,7 @@ Backend environment variables:
 
 The Docker setup builds the Vite frontend and runs Express using Node.js 24 on Debian Bookworm. The backend runs as a non-root user. Nginx serves the frontend and proxies `/api/` requests to the backend over a private Docker network. Browser requests use the same origin; the backend container hostname is not exposed to browser JavaScript.
 
-Docker image builds and container runtime behavior must be validated on a Docker-enabled host. If Docker is unavailable in your environment, image, Compose, network, health-check, proxy, SPA fallback, and persistence validation remain outstanding.
+The Docker runtime GitHub Actions workflow builds the frontend and backend images, starts the local MongoDB Compose stack, and checks service health, backend readiness, API proxying, and frontend route fallback. It also validates the Atlas-mode Compose configuration. These automated checks do not replace production monitoring, backups, or deployment-specific verification.
 
 ### Environment and secrets
 
@@ -188,13 +227,13 @@ This mode does not start the local MongoDB service or create/use its volume. The
 
 ## Deployment
 
-ExpenseNest is deployed with Cloudflare Pages for the frontend, a Docker-based Render Web Service for the backend, and MongoDB Atlas M0 for the database. The deployment branch is `feature/production-upgrade`.
+ExpenseNest is deployed with Cloudflare Pages for the frontend, a Docker-based Render Web Service for the backend, and MongoDB Atlas M0 for the database. The production deployment branch is `main`.
 
 ### Frontend: Cloudflare Pages
 
 Connect the GitHub repository to Cloudflare Pages and configure:
 
-- Production branch: `feature/production-upgrade`
+- Production branch: `main`
 - Build command: `npm run build`
 - Build output directory: `dist`
 - Build-time environment variable: `VITE_API_URL=https://expensenest-api.onrender.com`
@@ -205,7 +244,7 @@ Set `VITE_API_URL` to the backend origin exactly as shown, without an `/api` suf
 
 Connect the GitHub repository to a Render Web Service and configure:
 
-- Deployment branch: `feature/production-upgrade`
+- Deployment branch: `main`
 - Runtime: Docker
 - Dockerfile path: `src/server/Dockerfile`
 - Docker build context: `.`
