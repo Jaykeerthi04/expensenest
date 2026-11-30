@@ -184,40 +184,45 @@ This mode does not start the local MongoDB service or create/use its volume. The
 
 ## Deployment
 
-### Frontend Deployment (Vercel)
+ExpenseNest is deployed with Cloudflare Pages for the frontend, a Docker-based Render Web Service for the backend, and MongoDB Atlas M0 for the database. The deployment branch is `feature/production-upgrade`.
 
-1. Create a Vercel account at vercel.com
-2. Install Vercel CLI:
-```bash
-npm install -g vercel
-```
-3. Deploy:
-```bash
-vercel
-```
-4. Set environment variables in Vercel:
-   - `VITE_API_URL` (required): The deployed backend API origin/base URL used by the frontend. The frontend appends its existing `/api/...` routes, so configure the backend base URL, not a specific endpoint. Do not include a trailing slash.
+### Frontend: Cloudflare Pages
 
-### Backend Deployment (Render)
+Connect the GitHub repository to Cloudflare Pages and configure:
 
-1. Create a Render account at render.com
-2. Create a new Web Service
-3. Connect your GitHub repository
-4. Configure the service:
-   - Build Command: `npm install`
-   - Start Command: `node src/server/index.js`
-5. Add environment variables:
-   - `NODE_ENV` (required): `production`
-   - `MONGODB_URI` (required): The MongoDB connection string for the deployed application
-   - `JWT_SECRET` (required): A securely generated secret; never commit or share its value
-   - `FRONTEND_URL` (required): The deployed frontend origin, without a path. CORS allows this configured origin only; wildcard origins are not supported.
-   - `TRUST_PROXY` (required in production unless using the Render option below): Comma-separated IP addresses or CIDR ranges for the reverse proxies that connect directly to the service. Obtain and verify these from the hosting/network configuration. Do not use `true`, `*`, or broad catch-all ranges. Configure the proxy to overwrite or sanitize `X-Forwarded-For`; requests from untrusted peers are not trusted for client IP identification. Local development leaves this unset.
-   - Render proxy settings: Set `RENDER=true` and `TRUST_PROXY_HOPS=1` for Render's single trusted proxy hop. When set, leave `TRUST_PROXY` unset. Other hop counts, a missing/incorrect Render marker, and setting both proxy variables are rejected; do not use this option on deployments with a different proxy topology.
-   - `MONGODB_DB_NAME` (optional): The database name; defaults to `expensenest`
+- Production branch: `feature/production-upgrade`
+- Build command: `npm run build`
+- Build output directory: `dist`
+- Build-time environment variable: `VITE_API_URL=https://expensenest-api.onrender.com`
 
-   Render supplies `PORT` to the service automatically. The server retains its local-development port fallback when `PORT` is not set.
+Set `VITE_API_URL` to the backend origin exactly as shown, without an `/api` suffix. The deployed frontend is https://expensenest.pages.dev.
 
-   For Render, set both service environment variables exactly as shown: `RENDER=true` and `TRUST_PROXY_HOPS=1`. This configures Express to trust one proxy hop. For other platforms, if the hosting platform does not provide stable, verifiable proxy source addresses, do not broaden `TRUST_PROXY` to compensate. Use a deployment/network configuration with explicit trusted proxy ranges or enforce equivalent rate limits at the platform edge.
+### Backend: Render Docker Web Service
+
+Connect the GitHub repository to a Render Web Service and configure:
+
+- Deployment branch: `feature/production-upgrade`
+- Runtime: Docker
+- Dockerfile path: `src/server/Dockerfile`
+- Docker build context: `.`
+- Health check path: `/api/health/ready`
+
+Configure these environment variables in Render:
+
+- `NODE_ENV=production`
+- `MONGODB_URI`: MongoDB Atlas connection string for the ExpenseNest database
+- `MONGODB_DB_NAME=expensenest` (optional; this is the application default)
+- `JWT_SECRET`: securely generated production secret of at least 32 non-whitespace characters
+- `FRONTEND_URL=https://expensenest.pages.dev`
+- `TRUST_PROXY_HOPS=1`
+
+Render supplies `PORT` and `RENDER=true`. Keep `TRUST_PROXY` unset; the backend requires the Render marker and the explicit one-hop `TRUST_PROXY_HOPS=1` setting. The deployed backend is https://expensenest-api.onrender.com.
+
+### Database: MongoDB Atlas M0
+
+Use the Atlas connection string in `MONGODB_URI`. Create a dedicated ExpenseNest application database user with only the permissions needed by the application on the `expensenest` database. Do not use an Atlas administrative account or reuse development credentials. Store the URI and credentials only in Render's environment settings, and configure Atlas network access for the deployed backend as appropriate.
+
+Render's free service may sleep when idle, so cold starts are expected when it wakes. Free-service availability is subject to Render's current plan and policies; permanent free availability is not guaranteed.
 
 ## Contributing
 
