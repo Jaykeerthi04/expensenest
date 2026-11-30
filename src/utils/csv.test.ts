@@ -12,8 +12,8 @@ const createExpense = (overrides: Partial<Expense> = {}): Expense => ({
 });
 
 const stubObjectUrlApi = () => {
-  const createObjectUrl = vi.fn<[Blob | MediaSource], string>(() => 'blob:expense-export');
-  const revokeObjectUrl = vi.fn<[string], void>();
+  const createObjectUrl = vi.fn<(object: Blob | MediaSource) => string>(() => 'blob:expense-export');
+  const revokeObjectUrl = vi.fn<(url: string) => void>();
   vi.stubGlobal('URL', { createObjectURL: createObjectUrl, revokeObjectURL: revokeObjectUrl });
   return { createObjectUrl, revokeObjectUrl };
 };
