@@ -38,9 +38,7 @@ const Register: React.FC = () => {
         },
         body: JSON.stringify({ username, email, password }),
       });
-
       const data = await response.json();
-      console.log('Registration response:', data);
 
       if (!response.ok) {
         throw new Error(data.message || 'Registration failed');
@@ -55,7 +53,7 @@ const Register: React.FC = () => {
       // Redirect to dashboard
       navigate('/dashboard');
     } catch (err) {
-      console.error('Registration error:', err);
+      console.error('Registration failed');
       setError(err instanceof Error ? err.message : 'Registration failed');
     } finally {
       setIsLoading(false);
@@ -88,7 +86,7 @@ const Register: React.FC = () => {
           <CardContent>
             <form onSubmit={handleSubmit} className="space-y-6">
               {error && (
-                <div className="bg-red-50 text-red-500 p-3 rounded-md text-sm">
+                <div id="register-error" role="alert" className="bg-red-50 text-red-500 p-3 rounded-md text-sm">
                   {error}
                 </div>
               )}
@@ -101,6 +99,7 @@ const Register: React.FC = () => {
                 placeholder="Choose a username"
                 required
                 fullWidth
+                autoComplete="username"
               />
 
               <Input
@@ -111,6 +110,7 @@ const Register: React.FC = () => {
                 placeholder="Enter your email"
                 required
                 fullWidth
+                autoComplete="email"
               />
 
               <Input
@@ -121,6 +121,9 @@ const Register: React.FC = () => {
                 placeholder="Create a password"
                 required
                 fullWidth
+                autoComplete="new-password"
+                aria-invalid={error === 'Passwords do not match'}
+                aria-describedby={error ? 'register-error' : undefined}
               />
 
               <Input
@@ -131,6 +134,9 @@ const Register: React.FC = () => {
                 placeholder="Confirm your password"
                 required
                 fullWidth
+                autoComplete="new-password"
+                aria-invalid={error === 'Passwords do not match'}
+                aria-describedby={error ? 'register-error' : undefined}
               />
 
               <motion.div
@@ -143,14 +149,9 @@ const Register: React.FC = () => {
                   fullWidth
                   className="relative"
                   disabled={isLoading}
+                  aria-busy={isLoading}
                 >
-                  {isLoading ? (
-                    <div className="absolute inset-0 flex items-center justify-center">
-                      <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    </div>
-                  ) : (
-                    'Create Account'
-                  )}
+                  {isLoading ? 'Creating account...' : 'Create Account'}
                 </Button>
               </motion.div>
             </form>

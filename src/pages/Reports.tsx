@@ -7,6 +7,7 @@ import { CATEGORY_COLORS, MONTHS } from '../constants';
 import Card, { CardTitle, CardContent } from '../components/ui/Card';
 import Button from '../components/ui/Button';
 import ExpenseChart from '../components/ExpenseChart';
+import { downloadCsv, serializeCsvRows } from '../utils/csv';
 
 const Reports: React.FC = () => {
   const { expenses } = useExpenses();
@@ -53,14 +54,7 @@ const Reports: React.FC = () => {
       return;
     }
 
-    const escapeCsvValue = (value: string | number) => {
-      const stringValue = String(value);
-      return /[",\n]/.test(stringValue)
-        ? `"${stringValue.replace(/"/g, '""')}"`
-        : stringValue;
-    };
-
-    const rows = [
+    const rows: (string | number)[][] = [
       ['Date', 'Category', 'Amount', 'Notes'],
       ...filteredExpenses.map(expense => [
         expense.date,
@@ -69,17 +63,8 @@ const Reports: React.FC = () => {
         expense.notes ?? ''
       ])
     ];
-    const csv = rows.map(row => row.map(escapeCsvValue).join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const downloadUrl = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-
-    link.href = downloadUrl;
-    link.download = `expenses-${MONTHS[selectedMonth]}-${selectedYear}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(downloadUrl);
+    const csv = serializeCsvRows(rows, { lineEnding: '\n', includeBom: false });
+    downloadCsv(csv, `expenses-${MONTHS[selectedMonth]}-${selectedYear}.csv`);
   };
 
   // Calculate total amount for filtered expenses

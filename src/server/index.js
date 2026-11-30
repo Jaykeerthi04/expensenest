@@ -1,281 +1,193 @@
-import express from 'express';
-import mongoose from 'mongoose';
-import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
 import { config } from 'dotenv';
-import cors from 'cors';
-import { validate } from './validation/middleware.js';
-import { registerSchema, loginSchema, expenseSchema } from './validation/schemas.js';
-import Expense from './models/Expense.js';
+import mongoose from 'mongoose';
+import { pathToFileURL } from 'node:url';
+import {
+  JwtSecretConfigurationError,
+  ProxyTrustConfigurationError,
+  parseTrustedProxyConfiguration,
+  validateJwtSecret
+} from './env.js';
 
-// Load environment variables
 config();
 
-const app = express();
-const PORT = process.env.PORT || 5000;
+const validateServerEnvironment = environment => {
+  validateJwtSecret(environment.JWT_SECRET, environment.NODE_ENV);
 
-// Middleware
-app.use(express.json());
-const allowedOrigin = process.env.FRONTEND_URL || 'http://localhost:5173';
-app.use(cors({
-  origin: allowedOrigin,
-  credentials: true
-}));
-
-// MongoDB Connection
-const connectDB = async () => {
-  try {
-    const conn = await mongoose.connect(process.env.MONGODB_URI, {
-      dbName: 'expensenest'
-    });
-    console.log(`MongoDB Connected: ${conn.connection.host}`);
-  } catch (error) {
-    console.error(`Error: ${error.message}`);
-    process.exit(1);
+  if (!environment.MONGODB_URI) {
+    throw new Error('MONGODB_URI must be configured');
   }
+
+  const configuredFrontendOrigin = environment.FRONTEND_URL?.trim();
+  const isProduction = environment.NODE_ENV === 'production';
+  if (isProduction && !configuredFrontendOrigin) {
+    throw new Error('FRONTEND_URL must be configured for production deployments');
+  }
+
+  const frontendOrigin = configuredFrontendOrigin || 'http://localhost:5173';
+  if (frontendOrigin === '*') {
+    throw new Error('FRONTEND_URL must be a specific frontend origin; wildcard CORS is not allowed');
+  }
+
+  const mongoAppUsername = environment.MONGO_APP_USERNAME;
+  const mongoAppPassword = environment.MONGO_APP_PASSWORD;
+  const hasMongoAppUsername = typeof mongoAppUsername === 'string' && mongoAppUsername.trim().length > 0;
+  const hasMongoAppPassword = typeof mongoAppPassword === 'string' && mongoAppPassword.length > 0;
+  if (hasMongoAppUsername !== hasMongoAppPassword) {
+    throw new Error('MONGO_APP_USERNAME and MONGO_APP_PASSWORD must be configured together.');
+  }
+
+  const configuredPort = environment.PORT;
+  const port = configuredPort === undefined
+    ? 5000
+    : typeof configuredPort === 'number'
+      ? configuredPort
+      : typeof configuredPort === 'string' && /^\d+$/.test(configuredPort)
+        ? Number(configuredPort)
+        : NaN;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('PORT must be an integer between 1 and 65535.');
+  }
+
+  const databaseName = environment.MONGODB_DB_NAME || 'expensenest';
+  return {
+    mongoUri: environment.MONGODB_URI,
+    mongoOptions: {
+      dbName: databaseName,
+      ...(hasMongoAppUsername && hasMongoAppPassword
+        ? { user: mongoAppUsername, pass: mongoAppPassword, authSource: databaseName }
+        : {})
+    },
+    frontendOrigin,
+    trustedProxyConfiguration: parseTrustedProxyConfiguration(
+      environment.TRUST_PROXY,
+      environment.TRUST_PROXY_HOPS,
+      environment.RENDER,
+      environment.NODE_ENV
+    ),
+    port
+  };
 };
 
-// User Schema
-const userSchema = new mongoose.Schema({
-  username: { type: String, required: true },
-  email: { type: String, required: true, unique: true },
-  password: { type: String, required: true },
-  profilePic: { type: String },
-  createdAt: { type: Date, default: Date.now }
-});
-
-const User = mongoose.model('User', userSchema);
-
-// Auth Middleware
-const auth = async (req, res, next) => {
-  try {
-    const token = req.header('Authorization')?.replace('Bearer ', '');
-    if (!token) {
-      throw new Error();
-    }
-
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    const user = await User.findById(decoded.userId);
-
-    if (!user) {
-      throw new Error();
-    }
-
-    req.user = user;
-    next();
-  } catch (error) {
-    res.status(401).json({ message: 'Please authenticate' });
+const closeHttpServer = server => new Promise((resolve, reject) => {
+  if (!server?.listening) {
+    resolve();
+    return;
   }
-};
-
-// Test route
-app.get('/api/test', (req, res) => {
-  res.json({ message: 'Server is running!' });
+  server.close(error => error ? reject(error) : resolve());
 });
 
-// Register Route
-app.post('/api/auth/register', validate(registerSchema), async (req, res) => {
-  try {
-    const { username, email, password } = req.body;
-
-    // Check if user exists
-    const existingUser = await User.findOne({ email });
-    if (existingUser) {
-      return res.status(400).json({ message: 'User already exists' });
-    }
-
-    // Hash password
-    const hashedPassword = await bcrypt.hash(password, 10);
-
-    // Create user
-    const user = new User({
-      username,
-      email,
-      password: hashedPassword
-    });
-
-    await user.save();
-
-    // Generate token
-    const token = jwt.sign(
-      { userId: user._id },
-      process.env.JWT_SECRET,
-      { expiresIn: '7d' }
-    );
-
-    res.status(201).json({ token, user: { id: user._id, username: user.username, email: user.email } });
-  } catch (error) {
-    console.error('Registration error:', error);
-    res.status(500).json({ message: 'Server error' });
-  }
-});
-
-// Login Route
-app.post('/api/auth/login', validate(loginSchema), async (req, res) => {
-  try {
-    const { email, password } = req.body;
-    
-    // Find user
-    const user = await User.findOne({ email });
-    if (!user) {
-      return res.status(401).json({ message: 'Invalid email or password' });
-    }
-
-    // Check password
-    const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) {
-      return res.status(401).json({ message: 'Invalid email or password' });
-    }
-
-    // Generate token
-    const token = jwt.sign(
-      { userId: user._id },
-      process.env.JWT_SECRET,
-      { expiresIn: '7d' }
-    );
-
-    res.json({ token, user: { id: user._id, username: user.username, email: user.email } });
-  } catch (error) {
-    console.error('Login error:', error);
-    res.status(500).json({ message: 'Server error' });
-  }
-});
-
-// Protected route for user profile
-app.get('/api/user/profile', auth, async (req, res) => {
-  try {
-    const user = await User.findById(req.user._id).select('-password');
-    res.json(user);
-  } catch (error) {
-    console.error('Profile fetch error:', error);
-    res.status(500).json({ message: 'Server error' });
-  }
-});
-
-// Update user profile
-app.put('/api/user/profile', auth, async (req, res) => {
-  try {
-    const { username, profilePic } = req.body;
-    
-    // Update user
-    const user = await User.findById(req.user._id);
-    
-    if (username) {
-      user.username = username;
-    }
-    
-    if (profilePic) {
-      user.profilePic = profilePic;
-    }
-    
-    await user.save();
-    
-    // Return updated user without password
-    const updatedUser = {
-      id: user._id,
-      username: user.username,
-      email: user.email,
-      profilePic: user.profilePic,
-      createdAt: user.createdAt
-    };
-    
-    res.json(updatedUser);
-  } catch (error) {
-    console.error('Profile update error:', error);
-    res.status(500).json({ message: 'Failed to update profile' });
-  }
-});
-
-// Expense Routes (all protected by auth middleware)
-
-// GET /api/expenses - fetch user's expenses
-app.get('/api/expenses', auth, async (req, res) => {
-  try {
-    const expenses = await Expense.find({ user: req.user._id })
-      .sort({ date: -1 });
-    res.json(expenses);
-  } catch (error) {
-    console.error('Error fetching expenses:', error);
-    res.status(500).json({ message: 'Server error' });
-  }
-});
-
-// POST /api/expenses - create an expense
-app.post('/api/expenses', auth, validate(expenseSchema), async (req, res) => {
-  try {
-    const { amount, category, date, notes } = req.body;
-    
-    const expense = new Expense({
-      user: req.user._id,
-      amount,
-      category,
-      date: new Date(date),
-      notes
-    });
-
-    await expense.save();
-    res.status(201).json(expense);
-  } catch (error) {
-    console.error('Error creating expense:', error);
-    res.status(500).json({ message: 'Server error' });
-  }
-});
-
-// PUT /api/expenses/:id - update an expense
-app.put('/api/expenses/:id', auth, validate(expenseSchema), async (req, res) => {
-  try {
-    const { amount, category, date, notes } = req.body;
-    
-    // Check ownership
-    const expense = await Expense.findById(req.params.id);
-    if (!expense) {
-      return res.status(404).json({ message: 'Expense not found' });
-    }
-
-    if (expense.user.toString() !== req.user._id.toString()) {
-      return res.status(403).json({ message: 'Not authorized to update this expense' });
-    }
-
-    // Update fields
-    expense.amount = amount;
-    expense.category = category;
-    expense.date = new Date(date);
-    expense.notes = notes;
-
-    await expense.save();
-    res.json(expense);
-  } catch (error) {
-    console.error('Error updating expense:', error);
-    res.status(500).json({ message: 'Server error' });
-  }
-});
-
-// DELETE /api/expenses/:id - delete an expense
-app.delete('/api/expenses/:id', auth, async (req, res) => {
-  try {
-    // Check ownership
-    const expense = await Expense.findById(req.params.id);
-    if (!expense) {
-      return res.status(404).json({ message: 'Expense not found' });
-    }
-
-    if (expense.user.toString() !== req.user._id.toString()) {
-      return res.status(403).json({ message: 'Not authorized to delete this expense' });
-    }
-
-    await Expense.findByIdAndDelete(req.params.id);
-    res.json({ message: 'Expense deleted' });
-  } catch (error) {
-    console.error('Error deleting expense:', error);
-    res.status(500).json({ message: 'Server error' });
-  }
-});
-
-// Connect to MongoDB and start server
-connectDB().then(() => {
-  app.listen(PORT, () => {
-    console.log(`Server running on port ${PORT}`);
+const withTimeout = (operation, timeoutMs, timeoutMessage) => {
+  let timeoutId;
+  return Promise.race([
+    Promise.resolve().then(operation),
+    new Promise((_, reject) => {
+      timeoutId = setTimeout(() => reject(new Error(timeoutMessage)), timeoutMs);
+    })
+  ]).finally(() => {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
   });
-}).catch(err => {
-  console.error('Failed to connect to MongoDB:', err);
-});
+};
+
+const startServer = async ({
+  environment = process.env,
+  mongooseClient = mongoose,
+  createAppFactory,
+  processObject = process,
+  logger = console,
+  shutdownTimeoutMs = 10_000
+} = {}) => {
+  let server;
+  let connectionAttempted = false;
+  let shutdownPromise;
+  let shutdownTimedOut = false;
+
+  try {
+    const settings = validateServerEnvironment(environment);
+    const appFactory = createAppFactory ?? (await import('./app.js')).createApp;
+    const app = appFactory(settings.frontendOrigin, settings.trustedProxyConfiguration);
+
+    connectionAttempted = true;
+    const connection = await mongooseClient.connect(settings.mongoUri, settings.mongoOptions);
+
+    logger.log(`MongoDB Connected: ${connection.connection.host}`);
+    server = app.listen(settings.port, '0.0.0.0');
+    await new Promise((resolve, reject) => {
+      const handleListenError = error => reject(error);
+      server.once('error', handleListenError);
+      server.once('listening', () => {
+        server.removeListener('error', handleListenError);
+        resolve();
+      });
+    });
+    logger.log(`Server running on port ${settings.port}`);
+
+    const shutdown = () => {
+      if (shutdownPromise) return shutdownPromise;
+
+      shutdownPromise = (async () => {
+        try {
+          await withTimeout(
+            () => closeHttpServer(server),
+            shutdownTimeoutMs,
+            'HTTP shutdown timed out'
+          );
+        } catch {
+          shutdownTimedOut = true;
+          processObject.exitCode = 1;
+          server.closeAllConnections?.();
+          logger.error('Failed to drain HTTP connections before shutdown deadline; forced connections closed.');
+        }
+
+        try {
+          await withTimeout(
+            () => mongooseClient.disconnect(),
+            shutdownTimeoutMs,
+            'MongoDB shutdown timed out'
+          );
+        } catch {
+          shutdownTimedOut = true;
+          processObject.exitCode = 1;
+          logger.error('Failed to disconnect from MongoDB before shutdown deadline.');
+        }
+
+        if (shutdownTimedOut) logger.error('Server shutdown did not complete successfully.');
+      })();
+
+      return shutdownPromise;
+    };
+
+    processObject.on('SIGTERM', shutdown);
+    processObject.on('SIGINT', shutdown);
+    return { server, shutdown };
+  } catch (error) {
+    logger.error(
+      error instanceof JwtSecretConfigurationError || error instanceof ProxyTrustConfigurationError
+        ? error.message
+        : error instanceof Error && error.message === 'MONGODB_URI must be configured'
+          ? error.message
+          : 'Failed to start server. Verify configuration and service availability.'
+    );
+    processObject.exitCode = 1;
+
+    try {
+      await closeHttpServer(server);
+    } catch {
+      logger.error('Failed to close the HTTP server after startup failure.');
+    }
+
+    if (connectionAttempted) {
+      try {
+        await mongooseClient.disconnect();
+      } catch {
+        logger.error('Failed to disconnect from MongoDB after startup failure.');
+      }
+    }
+    return null;
+  }
+};
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await startServer();
+}
+
+export { startServer, validateServerEnvironment };

@@ -1,5 +1,9 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import {
+  SESSION_AUTHENTICATED_EVENT,
+  SESSION_EXPIRED_EVENT
+} from '../utils/session';
 
 interface AuthContextType {
   isAuthenticated: boolean;
@@ -21,6 +25,7 @@ export const useAuth = () => {
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const navigate = useNavigate();
+  const location = useLocation();
 
   const checkAuth = () => {
     try {
@@ -51,8 +56,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       setIsAuthenticated(true);
       return true;
-    } catch (error) {
-      console.error('Auth check error:', error);
+    } catch {
+      console.error('Authentication state check failed');
       setIsAuthenticated(false);
       return false;
     }
@@ -62,9 +67,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     checkAuth();
   }, []);
 
+  useEffect(() => {
+    const handleSessionExpired = () => {
+      setIsAuthenticated(false);
+      if (location.pathname !== '/login' && location.pathname !== '/register') {
+        navigate('/login', { replace: true, state: { sessionExpired: true } });
+      }
+    };
+
+    window.addEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
+  }, [location.pathname, navigate]);
+
+  useEffect(() => {
+    const handleSessionAuthenticated = () => setIsAuthenticated(true);
+    window.addEventListener(SESSION_AUTHENTICATED_EVENT, handleSessionAuthenticated);
+    return () => window.removeEventListener(SESSION_AUTHENTICATED_EVENT, handleSessionAuthenticated);
+  }, []);
+
   const login = (token: string) => {
     localStorage.setItem('token', token);
     setIsAuthenticated(true);
+    window.dispatchEvent(new Event(SESSION_AUTHENTICATED_EVENT));
     navigate('/dashboard');
   };
 

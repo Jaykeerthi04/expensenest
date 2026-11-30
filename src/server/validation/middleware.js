@@ -17,7 +17,7 @@ export const validate = (schema) => {
     } catch (error) {
       if (error instanceof z.ZodError) {
         // Format Zod validation errors into a readable error message
-        const fieldErrors = error.errors.reduce((acc, err) => {
+        const fieldErrors = error.issues.reduce((acc, err) => {
           const field = err.path.join('.');
           const message = err.message;
           if (!acc[field]) {

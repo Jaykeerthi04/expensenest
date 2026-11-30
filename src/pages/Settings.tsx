@@ -1,18 +1,22 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { AlertTriangle, CheckCircle } from 'lucide-react';
 import Card, { CardTitle, CardContent } from '../components/ui/Card';
 import Button from '../components/ui/Button';
 import { useExpenses } from '../context/ExpenseContext';
-import { Budget, Category } from '../types';
+import { Budget, Category, NewExpense } from '../types';
 import { CATEGORY_COLORS } from '../constants';
 import { useNavigate } from 'react-router-dom';
 
 const Settings: React.FC = () => {
-  const { budgets: contextBudgets, expenses, setBudgets: setContextBudgets, clearExpenses } = useExpenses();
+  const { budgets: contextBudgets, expenses, setBudgets: setContextBudgets, clearExpenses, isClearing, addExpense } = useExpenses();
   const [budgets, setBudgets] = useState<Budget[]>(contextBudgets);
   const [successMessage, setSuccessMessage] = useState<string>('');
   const [showConfirmation, setShowConfirmation] = useState(false);
+  const [clearError, setClearError] = useState('');
+  const [importError, setImportError] = useState('');
+  const [isImporting, setIsImporting] = useState(false);
+  const importInProgress = useRef(false);
   const navigate = useNavigate();
 
   const handleBudgetChange = (category: Category, limit: number) => {
@@ -29,14 +33,15 @@ const Settings: React.FC = () => {
     setTimeout(() => setSuccessMessage(''), 3000);
   };
 
-  const handleClearAllData = () => {
+  const handleClearAllData = async () => {
     if (!showConfirmation) {
       setShowConfirmation(true);
       return;
     }
 
-    try {
-      clearExpenses();
+    setClearError('');
+    const succeeded = await clearExpenses();
+    if (succeeded) {
       setSuccessMessage('All data cleared successfully!');
       setShowConfirmation(false);
       setTimeout(() => {
@@ -44,10 +49,8 @@ const Settings: React.FC = () => {
         // Redirect to dashboard after clearing data
         navigate('/dashboard');
       }, 2000);
-    } catch (error) {
-      console.error('Error clearing data:', error);
-      setSuccessMessage('Failed to clear data. Please try again.');
-      setTimeout(() => setSuccessMessage(''), 3000);
+    } else {
+      setClearError('Some expenses could not be deleted. Successfully deleted expenses are removed; remaining expenses are still listed.');
     }
   };
 
@@ -162,25 +165,80 @@ const Settings: React.FC = () => {
     }
   };
 
-  const handleImportData = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+  const handleImportData = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
     if (!file) return;
+    if (importInProgress.current) return;
 
-    const reader = new FileReader();
-    reader.onload = (e) => {
+    importInProgress.current = true;
+    setIsImporting(true);
+    setImportError('');
+    setSuccessMessage('');
+
+    try {
+      const fileContents = await file.text();
+      let parsedData: unknown;
       try {
-        const importedData = JSON.parse(e.target?.result as string);
-        // Here you would validate the data and update the context
-        console.log('Imported data:', importedData);
-        setSuccessMessage('Data imported successfully!');
-        setTimeout(() => setSuccessMessage(''), 3000);
-      } catch (error) {
-        console.error('Import error:', error);
-        setSuccessMessage('Failed to import data. Please check the file format.');
-        setTimeout(() => setSuccessMessage(''), 3000);
+        parsedData = JSON.parse(fileContents);
+      } catch {
+        throw new Error('The selected file is not valid JSON.');
       }
-    };
-    reader.readAsText(file);
+
+      if (!Array.isArray(parsedData) || parsedData.length === 0) {
+        throw new Error('The JSON file must contain a non-empty array of expenses.');
+      }
+
+      const categories: Category[] = ['Housing', 'Food', 'Travel', 'Utilities', 'Shopping', 'Other'];
+      const importedExpenses: NewExpense[] = parsedData.map((record: unknown, index: number) => {
+        if (typeof record !== 'object' || record === null || Array.isArray(record)) {
+          throw new Error(`Expense ${index + 1} must be an object.`);
+        }
+
+        const expense = record as Record<string, unknown>;
+        if (typeof expense.amount !== 'number' || !Number.isFinite(expense.amount) || expense.amount <= 0) {
+          throw new Error(`Expense ${index + 1} must have an amount greater than zero.`);
+        }
+        if (typeof expense.category !== 'string' || !categories.includes(expense.category as Category)) {
+          throw new Error(`Expense ${index + 1} has an invalid category.`);
+        }
+        if (typeof expense.date !== 'string' || Number.isNaN(Date.parse(expense.date))) {
+          throw new Error(`Expense ${index + 1} must have a valid date.`);
+        }
+        if (expense.notes !== undefined && typeof expense.notes !== 'string') {
+          throw new Error(`Expense ${index + 1} notes must be text.`);
+        }
+
+        return {
+          amount: expense.amount,
+          category: expense.category as Category,
+          date: expense.date,
+          notes: typeof expense.notes === 'string' ? expense.notes : ''
+        };
+      });
+
+      let importedCount = 0;
+      for (const expense of importedExpenses) {
+        if (await addExpense(expense)) importedCount += 1;
+      }
+
+      const failedCount = importedExpenses.length - importedCount;
+      if (failedCount > 0) {
+        setImportError(
+          importedCount > 0
+            ? `Imported ${importedCount} of ${importedExpenses.length} expenses. ${failedCount} could not be imported.`
+            : `Could not import any of the ${importedExpenses.length} expenses.`
+        );
+      } else {
+        setSuccessMessage(`Imported ${importedCount} ${importedCount === 1 ? 'expense' : 'expenses'} successfully.`);
+      }
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : 'Could not read the selected file.');
+    } finally {
+      input.value = '';
+      importInProgress.current = false;
+      setIsImporting(false);
+    }
   };
 
   return (
@@ -192,12 +250,13 @@ const Settings: React.FC = () => {
           transition={{ duration: 0.4 }}
         >
           <h1 className="text-4xl font-bold text-gray-900 mb-2">Settings</h1>
-          <p className="text-gray-600 mb-8">Manage your budgets, data, and account preferences</p>
+          <p className="text-gray-600 mb-8">Manage your budgets and expense data</p>
           
           {successMessage && (
             <motion.div
               initial={{ opacity: 0, y: -10 }}
               animate={{ opacity: 1, y: 0 }}
+              role="status"
               className="mb-6 p-4 bg-green-50 border-2 border-green-200 text-green-800 rounded-lg flex items-center space-x-2"
             >
               <CheckCircle size={20} />
@@ -278,17 +337,22 @@ const Settings: React.FC = () => {
                 <div className="border-t border-gray-200 pt-6">
                   <h3 className="text-base font-semibold text-gray-900 mb-3">Import Data</h3>
                   <p className="text-sm text-gray-600 mb-4">
-                    Import previously exported expense data.
+                    Import a JSON array of expenses. Each expense must include amount, category, and date; notes are optional.
                   </p>
+                  {importError && (
+                    <p role="alert" className="text-sm text-red-700 mb-4">{importError}</p>
+                  )}
                   <label className="inline-block">
                     <input
                       type="file"
                       accept=".json"
+                      aria-label="Import expense JSON file"
+                      disabled={isImporting}
                       onChange={handleImportData}
                       className="hidden"
                     />
                     <div className="px-4 py-2 bg-blue-50 text-blue-700 rounded-lg font-medium cursor-pointer hover:bg-blue-100 transition-colors duration-200">
-                      Choose File
+                      {isImporting ? 'Importing...' : 'Choose File'}
                     </div>
                   </label>
                 </div>
@@ -309,19 +373,23 @@ const Settings: React.FC = () => {
                   <p className="text-sm text-gray-700 mb-4">
                     <span className="font-semibold text-red-600">Warning:</span> This action cannot be undone. All your expenses and budget settings will be permanently deleted.
                   </p>
+                  {clearError && (
+                    <p role="alert" className="text-sm text-red-700 mb-4">{clearError}</p>
+                  )}
                   <motion.div
                     whileHover={{ scale: 1.02 }}
                     whileTap={{ scale: 0.98 }}
                   >
                     <Button
                       onClick={handleClearAllData}
+                      disabled={isClearing}
                       className={`transition-all duration-200 ${
                         showConfirmation
                           ? 'bg-red-600 hover:bg-red-700 text-white shadow-lg'
                           : 'border-2 border-red-500 text-red-600 hover:bg-red-100'
                       }`}
                     >
-                      {showConfirmation ? '⚠️ Click again to confirm' : 'Clear All Data'}
+                      {isClearing ? 'Clearing Data...' : showConfirmation ? '⚠️ Click again to confirm' : 'Clear All Data'}
                     </Button>
                   </motion.div>
                 </div>
@@ -329,45 +397,6 @@ const Settings: React.FC = () => {
             </CardContent>
           </Card>
           
-          {/* Account Settings */}
-          <Card className="rounded-2xl shadow-lg p-6 bg-white hover:shadow-xl transition-all duration-200">
-            <CardTitle className="font-bold text-lg mb-4">Account Settings</CardTitle>
-            <CardContent className="p-0">
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Display Name</label>
-                  <input
-                    type="text"
-                    placeholder="Your Name"
-                    defaultValue="User"
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg text-gray-900 placeholder-gray-400 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all duration-200"
-                  />
-                </div>
-                
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Email Address</label>
-                  <input
-                    type="email"
-                    placeholder="your.email@example.com"
-                    defaultValue="user@example.com"
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg text-gray-900 placeholder-gray-400 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all duration-200"
-                  />
-                </div>
-                
-                <motion.div
-                  whileHover={{ scale: 1.02 }}
-                  whileTap={{ scale: 0.98 }}
-                  className="pt-4"
-                >
-                  <Button
-                    className="shadow-lg hover:scale-105 transition-all duration-200"
-                  >
-                    Save Account Settings
-                  </Button>
-                </motion.div>
-              </div>
-            </CardContent>
-          </Card>
         </motion.div>
       </div>
     </div>

@@ -1,27 +1,76 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import { Expense, Category, Budget, Period } from '../types';
-import { DEFAULT_BUDGETS } from '../constants';
+import { Expense, NewExpense, Category, Budget, Period } from '../types';
+import { CATEGORY_COLORS, DEFAULT_BUDGETS } from '../constants';
 import Toast from '../components/ui/Toast';
 import config from '../config';
+import { expireSession, SESSION_AUTHENTICATED_EVENT } from '../utils/session';
 
 interface ExpenseContextType {
   expenses: Expense[];
-  addExpense: (expense: Omit<Expense, '_id' | 'createdAt' | 'updatedAt'>) => void;
+  addExpense: (expense: NewExpense) => Promise<boolean>;
   deleteExpense: (id: string) => void;
-  updateExpense: (expense: Omit<Expense, 'createdAt' | 'updatedAt'>) => void;
-  clearExpenses: () => void;
+  updateExpense: (expense: Expense) => Promise<boolean>;
+  clearExpenses: () => Promise<boolean>;
   totalExpenses: number;
   selectedPeriod: Period;
   setSelectedPeriod: (period: Period) => void;
   budgets: Budget[];
   setBudgets: React.Dispatch<React.SetStateAction<Budget[]>>;
   isLoading: boolean;
+  loadError: { message: string; retryable: boolean } | null;
+  retryLoadingExpenses: () => void;
+  isClearing: boolean;
 }
 
 interface ToastMessage {
   message: string;
   type: 'success' | 'warning' | 'error';
 }
+
+interface ExpenseApiResponse {
+  _id: string;
+  amount: number;
+  category: Category;
+  date: string;
+  notes?: string;
+}
+
+const isCategory = (value: unknown): value is Category =>
+  typeof value === 'string' && Object.prototype.hasOwnProperty.call(CATEGORY_COLORS, value);
+
+const toExpense = (value: unknown): Expense => {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    !('_id' in value) ||
+    !('amount' in value) ||
+    !('category' in value) ||
+    !('date' in value) ||
+    typeof value._id !== 'string' ||
+    typeof value.amount !== 'number' ||
+    !isCategory(value.category) ||
+    typeof value.date !== 'string' ||
+    ('notes' in value && typeof value.notes !== 'undefined' && typeof value.notes !== 'string')
+  ) {
+    throw new Error('Invalid expense response');
+  }
+
+  const apiExpense: ExpenseApiResponse = {
+    _id: value._id,
+    amount: value.amount,
+    category: value.category,
+    date: value.date,
+    notes: 'notes' in value && typeof value.notes === 'string' ? value.notes : ''
+  };
+
+  return {
+    id: apiExpense._id,
+    amount: apiExpense.amount,
+    category: apiExpense.category,
+    date: apiExpense.date ? new Date(apiExpense.date).toISOString().split('T')[0] : '',
+    notes: apiExpense.notes ?? ''
+  };
+};
 
 const ExpenseContext = createContext<ExpenseContextType | undefined>(undefined);
 
@@ -42,6 +91,10 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
   const [selectedPeriod, setSelectedPeriod] = useState<Period>('Monthly');
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<{ message: string; retryable: boolean } | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [isClearing, setIsClearing] = useState(false);
+  const clearingRef = React.useRef(false);
   
   // Calculate spent amounts for each category based on current expenses
   const calculateSpentAmounts = (currentExpenses: Expense[], budgetLimits: Budget[]) => {
@@ -82,6 +135,7 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
     const fetchExpenses = async () => {
       try {
         setIsLoading(true);
+        setLoadError(null);
         const token = localStorage.getItem('token');
         
         if (!token) {
@@ -100,25 +154,25 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
 
         if (!response.ok) {
           if (response.status === 401) {
-            // Token expired or invalid
-            localStorage.removeItem('token');
+            expireSession();
             setExpenses([]);
+            setLoadError(null);
             return;
           }
           throw new Error('Failed to fetch expenses');
         }
 
-        const data = await response.json();
-        // Convert date strings to ensure they're in the right format
-        const formattedExpenses = data.map((exp: Expense) => ({
-          ...exp,
-          date: exp.date ? new Date(exp.date).toISOString().split('T')[0] : ''
-        }));
+        const data: unknown = await response.json();
+        if (!Array.isArray(data)) {
+          throw new Error('Invalid expenses response');
+        }
+        const formattedExpenses = data.map(toExpense);
         setExpenses(formattedExpenses);
       } catch (error) {
         console.error('Error fetching expenses:', error);
+        setLoadError({ message: 'Failed to load expenses. Please try again.', retryable: true });
         setToast({
-          message: 'Failed to load expenses',
+          message: 'Failed to load expenses. Please try again.',
           type: 'error'
         });
         setExpenses([]);
@@ -128,7 +182,15 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
     };
 
     fetchExpenses();
+  }, [loadAttempt]);
+
+  useEffect(() => {
+    const handleSessionAuthenticated = () => setLoadAttempt(attempt => attempt + 1);
+    window.addEventListener(SESSION_AUTHENTICATED_EVENT, handleSessionAuthenticated);
+    return () => window.removeEventListener(SESSION_AUTHENTICATED_EVENT, handleSessionAuthenticated);
   }, []);
+
+  const retryLoadingExpenses = () => setLoadAttempt(attempt => attempt + 1);
 
   // Save budgets to localStorage whenever they change
   useEffect(() => {
@@ -162,7 +224,7 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
     }
   };
 
-  const addExpense = async (expenseData: Omit<Expense, '_id' | 'createdAt' | 'updatedAt'>) => {
+  const addExpense = async (expenseData: NewExpense): Promise<boolean> => {
     try {
       // Client-side validation before API call
       if (!expenseData.amount || expenseData.amount <= 0) {
@@ -170,7 +232,7 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
           message: 'Amount must be greater than 0',
           type: 'error'
         });
-        return;
+        return false;
       }
 
       if (!expenseData.category || expenseData.category.trim() === '') {
@@ -178,7 +240,7 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
           message: 'Category is required',
           type: 'error'
         });
-        return;
+        return false;
       }
 
       if (!expenseData.date || expenseData.date.trim() === '') {
@@ -186,7 +248,7 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
           message: 'Date is required',
           type: 'error'
         });
-        return;
+        return false;
       }
 
       const token = localStorage.getItem('token');
@@ -195,7 +257,7 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
           message: 'Please log in to add expenses',
           type: 'error'
         });
-        return;
+        return false;
       }
 
       const response = await fetch(`${config.API_URL}/api/expenses`, {
@@ -207,17 +269,18 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
         body: JSON.stringify(expenseData)
       });
 
+      if (response.status === 401) {
+        expireSession();
+        return false;
+      }
+
       if (!response.ok) {
         const error = await response.json();
         throw new Error(error.message || 'Failed to add expense');
       }
 
-      const newExpense = await response.json();
-      // Format the date from the server response
-      const formattedExpense = {
-        ...newExpense,
-        date: newExpense.date ? new Date(newExpense.date).toISOString().split('T')[0] : ''
-      };
+      const newExpense: unknown = await response.json();
+      const formattedExpense = toExpense(newExpense);
       
       setExpenses(prevExpenses => [...prevExpenses, formattedExpense]);
       checkBudgetExceeded(formattedExpense);
@@ -225,12 +288,14 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
         message: 'Expense added successfully',
         type: 'success'
       });
+      return true;
     } catch (error) {
       console.error('Error adding expense:', error);
       setToast({
-        message: error instanceof Error ? error.message : 'Failed to add expense',
+        message: error instanceof Error ? error.message : 'Could not add expense. Please try again.',
         type: 'error'
       });
+      return false;
     }
   };
 
@@ -253,12 +318,17 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
         }
       });
 
+      if (response.status === 401) {
+        expireSession();
+        return;
+      }
+
       if (!response.ok) {
         const error = await response.json();
         throw new Error(error.message || 'Failed to delete expense');
       }
 
-      setExpenses(prevExpenses => prevExpenses.filter(expense => expense._id !== id));
+      setExpenses(prevExpenses => prevExpenses.filter(expense => expense.id !== id));
       setToast({
         message: 'Expense deleted successfully',
         type: 'success'
@@ -272,32 +342,80 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
     }
   };
 
-  const clearExpenses = async () => {
-    try {
-      const token = localStorage.getItem('token');
-      if (!token) return;
+  const clearExpenses = async (): Promise<boolean> => {
+    if (clearingRef.current) return false;
 
-      // Delete all user's expenses
-      const expenseIds = expenses.map(exp => exp._id);
-      for (const id of expenseIds) {
-        await fetch(`${config.API_URL}/api/expenses/${id}`, {
-          method: 'DELETE',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/json'
+    const token = localStorage.getItem('token');
+    if (!token) {
+      setToast({
+        message: 'Please log in to clear expenses',
+        type: 'error'
+      });
+      return false;
+    }
+
+    clearingRef.current = true;
+    setIsClearing(true);
+
+    const deletedIds = new Set<string>();
+    const failedIds: string[] = [];
+
+    try {
+      for (const expense of expenses) {
+        try {
+          const response = await fetch(`${config.API_URL}/api/expenses/${expense.id}`, {
+            method: 'DELETE',
+            headers: {
+              'Authorization': `Bearer ${token}`,
+              'Content-Type': 'application/json'
+            }
+          });
+
+          if (response.status === 401) {
+            expireSession();
+            failedIds.push(expense.id);
+            break;
           }
-        });
+
+          if (!response.ok) {
+            failedIds.push(expense.id);
+            console.error(`Failed to delete expense ${expense.id}: HTTP ${response.status}`);
+            continue;
+          }
+
+          deletedIds.add(expense.id);
+        } catch (error) {
+          failedIds.push(expense.id);
+          console.error(`Network error deleting expense ${expense.id}:`, error);
+        }
       }
 
-      setExpenses([]);
+      const remainingExpenses = expenses.filter(expense => !deletedIds.has(expense.id));
+      setExpenses(remainingExpenses);
+
+      if (failedIds.length > 0) {
+        setBudgets(currentBudgets => calculateSpentAmounts(remainingExpenses, currentBudgets));
+        setToast({
+          message: `Could not delete ${failedIds.length} expense${failedIds.length === 1 ? '' : 's'}. Successfully deleted expenses were removed; remaining expenses are still shown. Please try again.`,
+          type: 'error'
+        });
+        return false;
+      }
+
       setBudgets(DEFAULT_BUDGETS.map(budget => ({ ...budget, spent: 0 })));
       localStorage.removeItem('budgets');
-    } catch (error) {
-      console.error('Error clearing expenses:', error);
+      setToast({
+        message: 'All expenses and budget settings were cleared successfully',
+        type: 'success'
+      });
+      return true;
+    } finally {
+      clearingRef.current = false;
+      setIsClearing(false);
     }
   };
 
-  const updateExpense = async (updatedExpense: Omit<Expense, 'createdAt' | 'updatedAt'>) => {
+  const updateExpense = async (updatedExpense: Expense): Promise<boolean> => {
     try {
       const token = localStorage.getItem('token');
       if (!token) {
@@ -305,10 +423,10 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
           message: 'Please log in to update expenses',
           type: 'error'
         });
-        return;
+        return false;
       }
 
-      const response = await fetch(`${config.API_URL}/api/expenses/${updatedExpense._id}`, {
+      const response = await fetch(`${config.API_URL}/api/expenses/${updatedExpense.id}`, {
         method: 'PUT',
         headers: {
           'Authorization': `Bearer ${token}`,
@@ -317,33 +435,39 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
         body: JSON.stringify(updatedExpense)
       });
 
+      if (response.status === 401) {
+        expireSession();
+        return false;
+      }
+
       if (!response.ok) {
         const error = await response.json();
         throw new Error(error.message || 'Failed to update expense');
       }
 
-      const serverExpense = await response.json();
-      // Format the date from the server response
-      const formattedExpense = {
-        ...serverExpense,
-        date: serverExpense.date ? new Date(serverExpense.date).toISOString().split('T')[0] : ''
-      };
+      const serverExpense: unknown = await response.json();
+      const formattedExpense = toExpense(serverExpense);
+      if (formattedExpense.id !== updatedExpense.id) {
+        throw new Error('Updated expense response did not match the requested expense');
+      }
 
       setExpenses(currentExpenses => 
         currentExpenses.map(expense => 
-          expense._id === formattedExpense._id ? formattedExpense : expense
+          expense.id === formattedExpense.id ? formattedExpense : expense
         )
       );
       setToast({
         message: 'Expense updated successfully',
         type: 'success'
       });
+      return true;
     } catch (error) {
       console.error('Error updating expense:', error);
       setToast({
         message: error instanceof Error ? error.message : 'Failed to update expense',
         type: 'error'
       });
+      return false;
     }
   };
 
@@ -362,6 +486,9 @@ export const ExpenseProvider = ({ children }: ExpenseProviderProps) => {
       budgets,
       setBudgets,
       isLoading,
+      loadError,
+      retryLoadingExpenses,
+      isClearing,
     }}>
       {children}
       {toast && (

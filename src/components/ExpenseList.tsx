@@ -5,21 +5,22 @@ import { CATEGORY_COLORS } from '../constants';
 import { useExpenses } from '../context/ExpenseContext';
 
 interface ExpenseListProps {
-  onEdit?: (expense: Expense) => void;
+  expenses: Expense[];
+  hasExpenses: boolean;
+  onEdit?: (expense: Expense, trigger: HTMLButtonElement) => void;
 }
 
-const ExpenseList: React.FC<ExpenseListProps> = ({ onEdit }) => {
-  const { expenses, deleteExpense } = useExpenses();
-  
-  // Sort expenses by date (most recent first)
-  const sortedExpenses = [...expenses].sort((a, b) => 
-    new Date(b.date).getTime() - new Date(a.date).getTime()
-  );
+const ExpenseList: React.FC<ExpenseListProps> = ({ expenses, hasExpenses, onEdit }) => {
+  const { deleteExpense } = useExpenses();
 
-  if (sortedExpenses.length === 0) {
+  if (expenses.length === 0) {
     return (
-      <div className="text-center py-8 text-gray-500">
-        No expenses yet. Add your first expense!
+      <div role="status" className="py-8 text-center text-gray-500">
+        {hasExpenses ? (
+          'No expenses match your search or filters.'
+        ) : (
+          'No expenses yet. Add your first expense!'
+        )}
       </div>
     );
   }
@@ -34,8 +35,8 @@ const ExpenseList: React.FC<ExpenseListProps> = ({ onEdit }) => {
   };
 
   return (
-    <div className="overflow-hidden rounded-xl">
-      <table className="w-full border-collapse">
+    <div className="overflow-x-auto rounded-xl">
+      <table className="w-full min-w-[640px] border-collapse">
         <thead>
           <tr className="border-b border-gray-200 bg-gray-50">
             <th className="px-6 py-4 text-left text-xs font-semibold text-gray-600 uppercase tracking-wide">Date</th>
@@ -46,9 +47,9 @@ const ExpenseList: React.FC<ExpenseListProps> = ({ onEdit }) => {
           </tr>
         </thead>
         <tbody>
-          {sortedExpenses.map((expense) => (
+          {expenses.map((expense) => (
             <tr 
-              key={expense._id} 
+              key={expense.id}
               className="border-b border-gray-100 hover:bg-gray-50 transition-all duration-200"
             >
               <td className="px-6 py-4 text-sm text-gray-700 font-medium">{formatDate(expense.date)}</td>
@@ -73,17 +74,17 @@ const ExpenseList: React.FC<ExpenseListProps> = ({ onEdit }) => {
                 <div className="flex items-center justify-end space-x-3">
                   {onEdit && (
                     <button
-                      onClick={() => onEdit(expense)}
+                      onClick={event => onEdit(expense, event.currentTarget)}
                       className="inline-flex items-center justify-center w-8 h-8 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-all duration-200"
-                      aria-label="Edit expense"
+                      aria-label={`Edit ${expense.category} expense for ₹${expense.amount.toFixed(2)} on ${expense.date}`}
                     >
                       <Edit size={18} />
                     </button>
                   )}
                   <button
-                    onClick={() => deleteExpense(expense._id)}
+                    onClick={() => deleteExpense(expense.id)}
                     className="inline-flex items-center justify-center w-8 h-8 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-all duration-200"
-                    aria-label="Delete expense"
+                    aria-label={`Delete ${expense.category} expense for ₹${expense.amount.toFixed(2)} on ${expense.date}`}
                   >
                     <Trash2 size={18} />
                   </button>
