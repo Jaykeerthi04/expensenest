@@ -4,6 +4,10 @@
 
 ExpenseNest is a modern, user-friendly expense tracking application built with React, TypeScript, and Node.js. It helps users manage their personal finances with an intuitive interface and powerful features.
 
+## Live Demo
+
+[Open the live ExpenseNest application](https://expensenest.pages.dev) — the deployed production application.
+
 ## Features
 
 - 🔐 Secure user authentication
