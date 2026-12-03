@@ -1,10 +1,17 @@
 # ExpenseNest - Personal Finance Management Application
 
+![CI](https://github.com/Jaykeerthi04/expensenest/actions/workflows/ci.yml/badge.svg?branch=main)
+
 ExpenseNest is a full-stack personal finance application for recording and reviewing expenses. It combines a React and TypeScript frontend with an Express API and MongoDB-backed, user-scoped data.
 
 ## Live Demo
 
 [Open the deployed production application](https://expensenest.pages.dev)
+> The backend runs on Render's free tier, so the first load may take up to a minute while it wakes.
+
+## Architecture
+
+![ExpenseNest architecture: React on Cloudflare Pages, Express API on Render, MongoDB Atlas, GitHub Actions CI](assets/expensenest-architecture.png)
 
 ## Features
 
@@ -15,6 +22,7 @@ ExpenseNest is a full-stack personal finance application for recording and revie
 - Export all or filtered expenses as CSV.
 - Import expenses from a JSON file without replacing existing expenses.
 - Use a responsive interface for desktop and mobile layouts.
+
 
 ## Testing
 
